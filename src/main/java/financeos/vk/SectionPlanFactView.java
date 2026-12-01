@@ -29,17 +29,19 @@ public final class SectionPlanFactView {
   String header=title+"\n\nИТОГО (все страницы)\nПлан · "+PlanFactView.money(planned)+"\nФакт · "+PlanFactView.money(spent)+"\nОсталось по плану · "+PlanFactView.money(remaining)+(unplanned.signum()>0?"\nВ том числе без плана · "+PlanFactView.money(unplanned):"");
   var pages=new ArrayList<String>();var text=new StringBuilder(header);
   for(var section:visible){
-   var members=new TreeMap<String,PlanFactView.Row>();for(var row:rows)if(SectionViews.section(config,edits,row.name(),month).equals(section.category()))members.put(CategorySections.key(row.name()),row);
+   var members=new TreeMap<String,PlanFactView.Row>();for(var row:rows)if(SectionViews.section(config,edits,row.name(),month).equals(section.category()))if(!SectionBudgets.internal(row.name()))members.put(CategorySections.key(row.name()),row);
    // Include active empty categories within the section; preserve archived categories with facts/plans.
    for(var name:config.assignments().keySet())if(!config.hidden(name)&&SectionViews.section(config,edits,name,month).equals(section.category())){String display=config.canonical(name);members.putIfAbsent(CategorySections.key(display),new PlanFactView.Row(display,BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO,false));}
-   boolean hasPlan=members.values().stream().anyMatch(PlanFactView.Row::hasPlan);
+   boolean hasPlan=rows.stream().anyMatch(r->r.hasPlan()&&SectionViews.section(config,edits,r.name(),month).equals(section.category()));
    BigDecimal net=section.planned().subtract(section.spent()).max(BigDecimal.ZERO);
    String summary=hasPlan||section.spent().signum()>0?PlanFactView.block(new PlanFactView.Row(section.category(),section.planned(),section.spent(),net,hasPlan)):"\n\n⚪ "+section.category()+"\nПлан · 0 ₽\nФакт · 0 ₽";
    String body=summary.stripLeading();int firstLine=body.indexOf('\n');
    String status=!hasPlan?"🟠 Без плана":section.spent().compareTo(section.planned())>0?"🔴 Перерасход":"🟢 В пределах плана";
    summary="\n\n━━━━━━━━━━━━━━\n📂 "+section.category().toUpperCase(Locale.forLanguageTag("ru"))+"\n"+status+"\n\n"+(firstLine<0?"":body.substring(firstLine+1));
    if(section.remaining().compareTo(net)!=0)summary+="\nРезервы категорий · "+PlanFactView.money(section.remaining());
-   summary+="\nКатегории раздела:";
+   var reserve=rows.stream().filter(r->SectionBudgets.internal(r.name())&&SectionBudgets.section(r.name()).equals(section.category())).map(PlanFactView.Row::planned).reduce(BigDecimal.ZERO,BigDecimal::add);
+   if(reserve.signum()>0)summary+="\nНераспределённый бюджет · "+PlanFactView.money(reserve);
+   summary+="\nКатегории раздела:"+(members.isEmpty()?" пока нет":"");
    String first=members.isEmpty()?"":categoryBlock(members.firstEntry().getValue());
    if(text.length()>header.length()&&text.length()+summary.length()+first.length()+FOOTER.length()+60>PAGE_LIMIT){pages.add(text.toString());text=new StringBuilder(header);}
    text.append(summary);boolean shown=false;

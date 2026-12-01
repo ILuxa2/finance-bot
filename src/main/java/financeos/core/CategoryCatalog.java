@@ -10,6 +10,7 @@ public final class CategoryCatalog {
     private final Map<String, String> categories = new LinkedHashMap<>();
 
     public String ensure(String proposed) {
+        if (SectionBudgets.internal(proposed))throw new IllegalArgumentException("Это служебное имя бюджета, а не категория.");
         if (proposed == null || proposed.isBlank()) {
             throw new IllegalArgumentException("Category cannot be empty");
         }

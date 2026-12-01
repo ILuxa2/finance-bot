@@ -77,7 +77,7 @@ public final class LocalBotEngine {
     private List<String> cachedIncomeSources;
 
     private enum Pending { NONE, INCOME_CATEGORY, EXPENSE_CATEGORY, INCOME_AMOUNT,
-        EXPENSE_AMOUNT, TRANSFER_AMOUNT, DELETE_OPERATION, PLAN, DELETE_PLAN_MONTH, DELETE_PLAN_SECTION, DELETE_PLAN_CONFIRM, RECURRING_AMOUNT, RECURRING_CONFIRM, SECTION_DELETE_TARGET, CATEGORY_MERGE_TARGET, DELETE_PLAN, ADD_DEBT, EDIT_DEBT, PAY_DEBT, CLOSE_DEBT,
+        SECTION_BUDGET_MONTH, SECTION_BUDGET_PICK, SECTION_BUDGET_AMOUNT, SECTION_BUDGET_CONFIRM, EXPENSE_AMOUNT, TRANSFER_AMOUNT, DELETE_OPERATION, PLAN, DELETE_PLAN_MONTH, DELETE_PLAN_SECTION, DELETE_PLAN_CONFIRM, RECURRING_AMOUNT, RECURRING_CONFIRM, SECTION_DELETE_TARGET, CATEGORY_MERGE_TARGET, DELETE_PLAN, ADD_DEBT, EDIT_DEBT, PAY_DEBT, CLOSE_DEBT,
         ADD_GOAL, FUND_GOAL, CLOSE_GOAL, SET_LIMIT, HISTORY_DATE, HISTORY_PERIOD,
         REPORT_DATE, REPORT_PERIOD, SALARY_RULE, PAYMENT_RULE,
         CONFIRM_RULE, SKIP_RULE, DELETE_RULE, PAY_DEBT_AMOUNT, FUND_GOAL_AMOUNT, EDIT_DEBT_VALUES, PLAN_AMOUNT, PLAN_FACT_MONTH, EDIT_SELECT, HISTORY_EDIT_SELECT, EDIT_DATE, EDIT_AMOUNT, EDIT_COMMENT, EDIT_OPERATION_SECTION, EDIT_OPERATION_CATEGORY, EDIT_CONFIRM, PLAN_COPY_CONFIRM, PLAN_COPY_MONTH, PLAN_COPY_ITEM, PLAN_COPY_VALUES, CHAT_CLEAR_CONFIRM, CHAT_AUTO_CONFIRM, PLAN_EDIT_SELECT, PLAN_EDIT_NAME, PLAN_EDIT_AMOUNT, PLAN_EDIT_CONFIRM, INCOME_SECTION, EXPENSE_SECTION, SECTION_PICK, SECTION_CATEGORY_PICK, SECTION_NEW_NAME, SECTION_RENAME_NAME, CATEGORY_NEW_NAME, CATEGORY_RENAME_NAME, CATEGORY_MOVE_TARGET, ARCHIVED_CATEGORY_PICK, SECTION_CONFIRM, PLAN_SECTION_PICK, FILTER_PERIOD, FILTER_CATEGORY, FILTER_AMOUNT, FILTER_COMMENT, EDIT_DELETE_CONFIRM, QUICK_CATEGORY, QUICK_ALL_CATEGORY, REPEAT_AMOUNT, REPORT_EXPENSE_CATEGORY, REPORT_EXPENSE_SECTION, NEW_EXPENSE_PLAN, NEW_EXPENSE_INCREASE, RECEIPT_INPUT }
@@ -206,6 +206,9 @@ public final class LocalBotEngine {
                     + due + ". Нажмите «⏳ Ожидают» в главном меню."));
         }
         if (text.equals("/back")) {
+            if(pending==Pending.SECTION_BUDGET_CONFIRM)return sectionBudgetPick(sectionDraft().section());
+            if(pending==Pending.SECTION_BUDGET_AMOUNT)return sectionBudgetMonth(sectionDraft().month());
+            if(pending==Pending.SECTION_BUDGET_PICK)return sectionBudgetStart();
             if(navigation.current()==Screen.APPEARANCE_ASSET||navigation.current()==Screen.APPEARANCE_GUIDE){while(navigation.current()!=Screen.APPEARANCE&&navigation.current()!=Screen.MAIN)navigation.back();return appearance();}
             if(pending==Pending.DELETE_PLAN_CONFIRM)return deletePlanSection(sectionDraft().section());
             if(pending==Pending.DELETE_PLAN)return deletePlanMonth(sectionDraft().month());
@@ -361,7 +364,7 @@ public final class LocalBotEngine {
             case "/category_archive_list" -> {pending=Pending.ARCHIVED_CATEGORY_PICK;navigation.open(Screen.OPERATION_SECTIONS);yield answer("Выберите категорию для восстановления из архива.");}
             case "/section_confirm" -> confirmSectionChange(beforeCommand);
             case "/plan_sections" -> planSections();
-            case "/plan_categories" -> {var month=selectedPlanMonth();savePlanDraft(new PlanDraft(month.toString(),"","","",""));yield open(Screen.PLAN_FACT,withMonthEnd(LocalBotViews.planFact(new financeos.core.DebtBudgetService().project(manualData(),operationLinks,now(),month),now(),month),month));}
+            case "/plan_categories" -> {var month=selectedPlanMonth();savePlanDraft(new PlanDraft(month.toString(),"","","",""));yield open(Screen.PLAN_FACT,withMonthEnd(LocalBotViews.planFact(budgetData(month),now(),month),month));}
             case "/report_sections" -> reportExpenseSections();
             case "/report_categories" -> reportExpenseCategories();
             case "/chart_section_level", "/chart_category_level" -> {try{if(navigation.current()!=Screen.CHART_LEVEL)throw new IllegalArgumentException();yield chartAtLevel(ChartKind.valueOf(sectionDraft().kind()),text.equals("/chart_section_level"));}catch(RuntimeException invalid){yield open(Screen.CHARTS,"Выберите вид диаграммы заново.");}}
@@ -392,6 +395,8 @@ public final class LocalBotEngine {
             case "/plan_fact_previous" -> planFact(YearMonth.from(now()).minusMonths(1));
             case "/plan_fact_month" -> begin(Pending.PLAN_FACT_MONTH, Screen.PLAN_FACT_MONTH,
                     "Выберите месяц кнопкой или введите любой месяц в формате ГГГГ-ММ, например 2026-10.");
+            case "/section_budget" -> sectionBudgetStart();
+            case "/section_budget_confirm" -> sectionBudgetConfirm(beforeCommand);
             case "/add_plan" -> beginPlan();
             case "/delete_plan" -> deletePlanMonths();
             case "/delete_plan_section_all" -> beforeCommand==Pending.DELETE_PLAN?previewPlanDelete("",true):answer("Выберите раздел плана заново.");
@@ -634,6 +639,10 @@ public final class LocalBotEngine {
             case TRANSFER_AMOUNT -> addTransfer(text);
             case DELETE_OPERATION -> deleteOperation(text);
             case PLAN -> addPlan(text);
+            case SECTION_BUDGET_MONTH -> sectionBudgetMonth(text);
+            case SECTION_BUDGET_PICK -> sectionBudgetPick(text);
+            case SECTION_BUDGET_AMOUNT -> sectionBudgetAmount(text);
+            case SECTION_BUDGET_CONFIRM -> answer("Подтвердите бюджет кнопкой.");
             case DELETE_PLAN -> previewPlanDelete(text,false);
             case DELETE_PLAN_MONTH -> deletePlanMonth(text);
             case DELETE_PLAN_SECTION -> deletePlanSection(text);
@@ -827,7 +836,7 @@ public final class LocalBotEngine {
             var draft = draftParser.parse(text);
             EntryKind kind = pending == Pending.INCOME_AMOUNT ? EntryKind.INCOME : EntryKind.EXPENSE;
             String selectedCategory=operationCategory();String selectedSection=operationSection();
-            if(kind==EntryKind.EXPENSE && !selectedSection.isBlank()) {
+            if(kind==EntryKind.EXPENSE && !selectedSection.isBlank() && financeos.core.SectionBudgets.total(manualData().plans(),YearMonth.from(now()),selectedSection).isEmpty()) {
                 var context=sectionDraft();
                 var saved=new NewExpenseDraft(selectedSection,selectedCategory,draft.amount().toPlainString(),draft.description(),planEditor.fingerprint(manualData().plans(),YearMonth.from(now())),YearMonth.from(now()).toString(),java.util.UUID.randomUUID().toString());
                 try{pendingCategory=new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(saved);}catch(java.io.IOException bad){throw new IllegalStateException(bad);}pending=Pending.NEW_EXPENSE_PLAN;
@@ -885,10 +894,11 @@ public final class LocalBotEngine {
             if (draft.description().length() > 80) throw new IllegalArgumentException();
             YearMonth month = YearMonth.from(now());
             String key = categoryKey(effectiveCategory(draft.description(), month));
-            boolean exists = combined().plans().stream().anyMatch(plan ->
+            boolean exists = manualData().plans().stream().anyMatch(plan ->
                     plan.month().equals(month) && categoryKey(plan.category()).equals(key));
             if (exists) return answer("Для этой категории план на месяц уже есть. Дубликат не создан.");
             String category = categoryCatalog().ensure(effectiveCategory(draft.description(), month));
+            if(!sectionAllocationFits(month,category,draft.amount()))return sectionAllocationOverflow();
             undo.remember(snapshot());
             reviveDeletedPlan(month,category,draft.amount());
             localPlans.add(new BudgetPlan(month, category, draft.amount()));
@@ -907,11 +917,23 @@ public final class LocalBotEngine {
     private Optional<BotReply> appearanceGuide(){pending=Pending.NONE;navigation.open(Screen.APPEARANCE_GUIDE);return Optional.of(new BotReply("📖 Установка оформления\n1. Сохраните изображение из «Фон для чата».\n2. Откройте оформление беседы в вашем приложении VK и выберите фон из галереи.\n3. Выберите подходящий тёмный стиль сообщений, если он доступен.\nНазвания пунктов и доступность настройки зависят от версии VK. Бот не меняет оформление приложения вместо вас.",navigation.current(),null,appearanceButtons()));}
 
     private void reviveDeletedPlan(YearMonth month,String category,BigDecimal amount){if(planEdits.stream().anyMatch(e->e.deleted()&&e.month().equals(month)&&categoryKey(categorySections.canonical(e.source())).equals(categoryKey(category))))planEdits.add(new financeos.core.PlanEdit(month,category,category,amount,true));}
+    private Optional<BotReply> sectionBudgetStart(){saveSectionDraft(new SectionDraft("","","","",YearMonth.from(now()).toString(),"SECTION_BUDGET",""));return begin(Pending.SECTION_BUDGET_MONTH,Screen.PLANS,"📂 Бюджет раздела\nВыберите месяц или введите ГГГГ-ММ. Категории создавать не требуется.");}
+    private Optional<BotReply> sectionBudgetMonth(String input){try{var month=YearMonth.parse(input);if(month.isBefore(YearMonth.from(now())))return answer("Бюджет можно менять для текущего и будущих месяцев.");saveSectionDraft(new SectionDraft("","","","",month.toString(),"SECTION_BUDGET",""));pending=Pending.SECTION_BUDGET_PICK;return answer("📂 Выберите раздел · "+month+"\nМожно выбрать пустой раздел.");}catch(RuntimeException invalid){return answer("Введите месяц · ГГГГ-ММ.");}}
+    private Optional<BotReply> sectionBudgetPick(String input){var match=categorySections.allSections().stream().filter(n->categoryKey(n).equals(categoryKey(input))&&!categoryKey(n).equals(categoryKey("Доходы"))).findFirst();if(match.isEmpty())return answer("Выберите расходный раздел.");var d=sectionDraft();var month=YearMonth.parse(d.month());saveSectionDraft(new SectionDraft(match.get(),"","","",d.month(),"SECTION_BUDGET",planEditor.fingerprint(manualData().plans(),month)+sectionsFingerprint()));pending=Pending.SECTION_BUDGET_AMOUNT;return answer("📂 Бюджет раздела · "+match.get()+" · "+month+"\nТекущий бюджет · "+financeos.core.SectionBudgets.total(manualData().plans(),month,match.get()).map(this::money).orElse("не задан")+"\nРаспределено по категориям · "+money(sectionAllocated(month,match.get()))+" ₽\nВведите общую сумму бюджета. Планы категорий входят в неё, а не прибавляются сверху.");}
+    private Optional<BotReply> sectionBudgetAmount(String input){try{var amount=Money.of(input);if(amount.signum()<0||amount.precision()>14)throw new IllegalArgumentException();var d=sectionDraft();var month=YearMonth.parse(d.month());var allocated=sectionAllocated(month,d.section());if(amount.compareTo(allocated)<0)return answer("Сумма меньше планов категорий · "+money(allocated)+" ₽. Сначала перераспределите планы категорий либо введите больший бюджет раздела.");saveSectionDraft(new SectionDraft(d.section(),"","SET_SECTION_BUDGET",amount.toPlainString(),d.month(),"SECTION_BUDGET",d.expected()));pending=Pending.SECTION_BUDGET_CONFIRM;return Optional.of(new BotReply("📂 Сохранить бюджет раздела?\nМесяц · "+month+"\nРаздел · "+d.section()+"\nОбщий бюджет · "+money(amount)+" ₽\nВ том числе планы категорий · "+money(allocated)+" ₽\nНераспределено · "+money(amount.subtract(allocated))+" ₽\nЭто резервирование денег, фактический баланс не меняется.",navigation.current(),null,List.of(new MenuButton("✅ Сохранить бюджет","/section_budget_confirm"),new MenuButton("⬅️ Назад","/back"),new MenuButton("🏠 Меню","/start"))));}catch(RuntimeException invalid){return answer("Введите неотрицательную сумму; дробная часть · через точку.");}}
+    private Optional<BotReply> sectionBudgetConfirm(Pending before){var d=sectionDraft();if(before!=Pending.SECTION_BUDGET_CONFIRM||!d.kind().equals("SECTION_BUDGET"))return answer("Нет бюджета для подтверждения.");var month=YearMonth.parse(d.month());if(month.isBefore(YearMonth.from(now()))||!d.expected().equals(planEditor.fingerprint(manualData().plans(),month)+sectionsFingerprint()))return answer("Бюджет или разделы изменились. Откройте настройку заново.");var amount=Money.of(d.value());if(amount.compareTo(sectionAllocated(month,d.section()))<0)return answer("Планы категорий изменились. Откройте бюджет заново.");String key=financeos.core.SectionBudgets.key(d.section());undo.remember(snapshot());if(financeos.core.SectionBudgets.total(manualData().plans(),month,d.section()).isPresent())planEdits.add(new financeos.core.PlanEdit(month,key,key,amount,true));else{reviveDeletedPlan(month,key,amount);localPlans.add(new BudgetPlan(month,key,amount));}pending=Pending.NONE;return answerWithUndo("✅ Бюджет раздела сохранён · "+d.section()+" · "+month+" · "+money(amount)+" ₽\nКатегории используют этот бюджет без двойного учёта. Баланс не изменился.");}
+    private boolean sectionAllocationFits(YearMonth month,String category,BigDecimal amount){return sectionAllocationFits(month,category,amount,category);}
+    private boolean sectionAllocationFits(YearMonth month,String category,BigDecimal amount,String source){if(financeos.core.SectionBudgets.internal(category))return true;String group=categoryKnown(category)?sectionOf(category,month):sectionOf(source,month);var envelope=financeos.core.SectionBudgets.total(manualData().plans(),month,group);if(envelope.isEmpty())return true;var others=new financeos.core.DebtBudgetService().project(manualData(),operationLinks,now(),month).plans().stream().filter(p->p.month().equals(month)&&!financeos.core.SectionBudgets.internal(p.category())&&sectionOf(p.category(),month).equals(group)&&!categoryKey(p.category()).equals(categoryKey(category))&&!categoryKey(p.category()).equals(categoryKey(source))).map(BudgetPlan::amount).reduce(BigDecimal.ZERO,BigDecimal::add);return others.add(amount).compareTo(envelope.get())<=0;}
+    private Optional<BotReply> sectionAllocationOverflow(){return Optional.of(new BotReply("План категории не помещается в бюджет раздела. Увеличьте общий бюджет раздела либо перераспределите существующие планы категорий. Изменение не сохранено.",navigation.current(),null,List.of(new MenuButton("Увеличить бюджет раздела","/section_budget"),new MenuButton("Перераспределить планы","/plan_edit_current"),new MenuButton("⬅️ Назад","/back"),new MenuButton("🏠 Меню","/start"))));}
+    private LegacyUserData budgetData(){return budgetData(null);}
+    private LegacyUserData budgetData(YearMonth month){return financeos.core.SectionBudgets.project(new financeos.core.DebtBudgetService().project(manualData(),operationLinks,now(),month),categorySections,now(),this::sectionOf);}
+    private BigDecimal sectionAllocated(YearMonth month,String section){return new financeos.core.DebtBudgetService().project(manualData(),operationLinks,now(),month).plans().stream().filter(p->p.month().equals(month)&&!financeos.core.SectionBudgets.internal(p.category())&&sectionOf(p.category(),month).equals(section)).map(BudgetPlan::amount).reduce(BigDecimal.ZERO,BigDecimal::add);}
+
     private Optional<BotReply> deletePlanMonths(){saveSectionDraft(new SectionDraft("","","","",YearMonth.from(now()).toString(),"DELETE_PLAN",""));return begin(Pending.DELETE_PLAN_MONTH,Screen.PLANS,"🗑 Удалить план\nВыберите месяц или введите ГГГГ-ММ. Категории и операции сохранятся.");}
-    private List<BudgetPlan> deletablePlans(YearMonth month){return editablePlans(month);}
+    private List<BudgetPlan> deletablePlans(YearMonth month){return new financeos.core.BudgetService().breakdown(month,manualData().plans(),List.of()).stream().filter(p->!debtCategory(p.category())).map(p->new BudgetPlan(month,p.category(),p.planned())).toList();}
     private Optional<BotReply> deletePlanMonth(String value){try{var month=YearMonth.parse(value);saveSectionDraft(new SectionDraft("","","","",month.toString(),"DELETE_PLAN",""));pending=Pending.DELETE_PLAN_SECTION;return answer("📂 Выберите раздел плана · "+month+(deletablePlans(month).isEmpty()?"\nПланов для удаления нет. Кредитные строки меняются в карточках долгов.":""));}catch(RuntimeException e){return answer("Введите месяц · ГГГГ-ММ.");}}
     private Optional<BotReply> deletePlanSection(String value){var d=sectionDraft();if(deletablePlans(YearMonth.parse(d.month())).stream().noneMatch(p->sectionOf(p.category(),p.month()).equals(value)))return answer("Выберите раздел кнопкой.");saveSectionDraft(new SectionDraft(value,"","","",d.month(),"DELETE_PLAN",""));pending=Pending.DELETE_PLAN;return answer("🗑 Выберите категорию · "+d.month()+" · "+value);}
-    private Optional<BotReply> previewPlanDelete(String category,boolean whole){var d=sectionDraft();var month=YearMonth.parse(d.month());var selected=deletablePlans(month).stream().filter(p->sectionOf(p.category(),month).equals(d.section())).filter(p->whole||categoryKey(p.category()).equals(categoryKey(category))).toList();if(selected.isEmpty())return answer("План уже изменился или отсутствует. Выберите месяц заново.");saveSectionDraft(new SectionDraft(d.section(),whole?"":selected.getFirst().category(),whole?"DELETE_ALL":"DELETE_ONE","",d.month(),"DELETE_PLAN",planEditor.fingerprint(manualData().plans(),month)));pending=Pending.DELETE_PLAN_CONFIRM;return open(Screen.SECTION_CONFIRM,"🗑 Удалить план · "+d.month()+"\nРаздел · "+d.section()+"\nКатегорий · "+selected.size()+"\nСумма · "+money(selected.stream().map(BudgetPlan::amount).reduce(BigDecimal.ZERO,BigDecimal::add))+" ₽\nКатегории и операции сохранятся. Можно отменить всё действие.");}
+    private Optional<BotReply> previewPlanDelete(String category,boolean whole){var d=sectionDraft();var month=YearMonth.parse(d.month());var selected=deletablePlans(month).stream().filter(p->sectionOf(p.category(),month).equals(d.section())).filter(p->whole||categoryKey(p.category()).equals(categoryKey(category))).toList();if(selected.isEmpty())return answer("План уже изменился или отсутствует. Выберите месяц заново.");saveSectionDraft(new SectionDraft(d.section(),whole?"":selected.getFirst().category(),whole?"DELETE_ALL":"DELETE_ONE","",d.month(),"DELETE_PLAN",planEditor.fingerprint(manualData().plans(),month)));pending=Pending.DELETE_PLAN_CONFIRM;return open(Screen.SECTION_CONFIRM,"🗑 Удалить план · "+d.month()+"\nРаздел · "+d.section()+"\nКатегорий · "+selected.size()+"\nСумма · "+money((whole?budgetData().plans().stream().filter(p->p.month().equals(month)&&sectionOf(p.category(),month).equals(d.section())).map(BudgetPlan::amount).reduce(BigDecimal.ZERO,BigDecimal::add):selected.getFirst().amount()))+" ₽\nКатегории и операции сохранятся. Можно отменить всё действие.");}
     private Optional<BotReply> confirmPlanDelete(Pending before){var d=sectionDraft();if(before!=Pending.DELETE_PLAN_CONFIRM||!d.kind().equals("DELETE_PLAN"))return answer("Нет плана для подтверждения.");var month=YearMonth.parse(d.month());if(!d.expected().equals(planEditor.fingerprint(manualData().plans(),month)))return answer("План изменился. Выберите его заново.");var selected=deletablePlans(month).stream().filter(p->sectionOf(p.category(),month).equals(d.section())).filter(p->d.action().equals("DELETE_ALL")||categoryKey(p.category()).equals(categoryKey(d.category()))).toList();if(selected.isEmpty())return answer("План уже удалён.");undo.remember(snapshot());for(var p:selected)planEdits.add(new financeos.core.PlanEdit(month,p.category(),p.category(),BigDecimal.ZERO,true,true));pending=Pending.NONE;return answerWithUndo("✅ План удалён · "+month+"\nКатегорий · "+selected.size()+". Категории, история и другие месяцы сохранены.");}
     private Optional<BotReply> answerWithUndo(String text){return Optional.of(new BotReply(text,navigation.current(),null,List.of(new MenuButton("↩️ Отменить изменение","/undo"),new MenuButton("🏠 Меню","/start"))));}
     private Optional<BotReply> previewRecurring(String code){var item=recurring.pendingThrough(now().toLocalDate()).stream().filter(o->o.code().equals(code)).findFirst();if(item.isEmpty())return answer("Операция уже подтверждена или отсутствует.");var o=item.get();saveSectionDraft(new SectionDraft("",code,"RECURRING",o.rule().amount().toPlainString(),o.date().toString(),"RECURRING",o.rule().toString()));return recurringPreview();}
@@ -919,7 +941,7 @@ public final class LocalBotEngine {
     private Optional<BotReply> editRecurringAmount(String value){try{var amount=positiveMoney(value);var d=sectionDraft();saveSectionDraft(new SectionDraft(d.section(),d.category(),d.action(),amount.toPlainString(),d.month(),d.kind(),d.expected()));return recurringPreview();}catch(RuntimeException invalid){return answer("Введите положительную сумму. Дробная часть · через точку.");}}
     private Optional<BotReply> acceptRecurring(Pending before){var d=sectionDraft();if(before!=Pending.RECURRING_CONFIRM||!d.kind().equals("RECURRING"))return answer("Сначала выберите ожидаемую операцию.");var found=recurring.pendingThrough(now().toLocalDate()).stream().filter(o->o.code().equals(d.category())).findFirst();if(found.isEmpty()||!found.get().rule().toString().equals(d.expected()))return answer("Правило изменилось или операция уже принята. Откройте «Ожидают» заново.");return decideRecurringAmount(d.category(),Money.of(d.value()));}
     private Optional<BotReply> decideRecurringAmount(String code,BigDecimal amount){undo.remember(snapshot());var occurrence=recurring.decide(code,now().toLocalDate(),true);var rule=occurrence.rule();var at=now();localEntries.add(new LegacyUserData.TimedEntry(at,new LedgerEntry("local-"+nextEntryId++,at.toLocalDate(),rule.kind(),amount,categorySections.canonical(rule.category()),rule.description(),false)));pending=Pending.NONE;return answerWithUndo("✅ Регулярная операция подтверждена · "+money(amount)+" ₽\nСумма будущего правила сохранена · "+money(rule.amount())+" ₽");}
-    private Optional<BotReply> beginSectionDelete(){var d=sectionDraft();if(categorySections.allSections().stream().noneMatch(n->n.equals(d.section())))return answer("Выберите раздел.");if(d.section().equals(financeos.core.CategorySections.OTHER))return answer("Прочее — системный раздел нераспределённых категорий.");if(categoryCatalog().all().stream().anyMatch(c->categorySections.section(c).equals(d.section()))){pending=Pending.SECTION_DELETE_TARGET;return answer("🗑 Удалить раздел «"+d.section()+"»\nВыберите раздел-получатель всех категорий, планов и истории.");}return prepareSectionChange("DELETE_SECTION","");}
+    private Optional<BotReply> beginSectionDelete(){var d=sectionDraft();if(categorySections.allSections().stream().noneMatch(n->n.equals(d.section())))return answer("Выберите раздел.");if(d.section().equals(financeos.core.CategorySections.OTHER))return answer("Прочее — системный раздел нераспределённых категорий.");if(manualData().plans().stream().anyMatch(p->financeos.core.SectionBudgets.internal(p.category())&&financeos.core.SectionBudgets.section(p.category()).equals(d.section()))||categoryCatalog().all().stream().anyMatch(c->categorySections.section(c).equals(d.section()))){pending=Pending.SECTION_DELETE_TARGET;return answer("🗑 Удалить раздел «"+d.section()+"»\nВыберите раздел-получатель всех категорий, планов и истории.");}return prepareSectionChange("DELETE_SECTION","");}
     private Optional<BotReply> mergeCategoryPicker(boolean deleting){var d=sectionDraft();saveSectionDraft(new SectionDraft(d.section(),d.category(),deleting?"DELETE_CATEGORY":"MERGE_CATEGORY","",d.month(),"",sectionsFingerprint()));pending=Pending.CATEGORY_MERGE_TARGET;return answer("Выберите категорию-получателя. История сохранится; планы сложатся по месяцам. Исходная категория будет объединена с выбранной.");}
     private Optional<BotReply> categoryDelete(){var d=sectionDraft();String key=categoryKey(d.category());boolean used=manualData().transactions().stream().anyMatch(t->categoryKey(t.entry().category()).equals(key))||manualData().plans().stream().anyMatch(p->categoryKey(p.category()).equals(key))||recurring.state().rules().stream().anyMatch(r->categoryKey(categorySections.canonical(r.category())).equals(key));if(used)return mergeCategoryPicker(true);return prepareSectionChange("ARCHIVE_CATEGORY","");}
     private Optional<BotReply> categoryOperations(){var d=sectionDraft();historyFrom=historyThrough=null;historyCategory=d.category();historyKind=incomeSource(d.category())?"INCOME":"EXPENSE";historyQuery=historyAmount="";historyPage=0;editorContext=false;return showFiltered();}
@@ -1273,7 +1295,7 @@ public final class LocalBotEngine {
         pending=Pending.NONE;
         if(categorySections.enabled())return planDetail(month,"",0,java.util.UUID.randomUUID().toString());
         savePlanDraft(new PlanDraft(month.toString(),"","","",""));
-        var data=new financeos.core.DebtBudgetService().project(manualData(),operationLinks,now(),month);
+        var data=budgetData(month);
         return open(Screen.PLAN_FACT,withMonthEnd(LocalBotViews.planFact(data,now(),month),month));
     }
     private Optional<BotReply> planPage(String command){
@@ -1284,7 +1306,7 @@ public final class LocalBotEngine {
         }catch(IllegalArgumentException|IndexOutOfBoundsException bad){return answer("Откройте план/факт заново.");}
     }
     private Optional<BotReply> planDetail(YearMonth month,String section,int requestedPage,String token){
-        var data=new financeos.core.DebtBudgetService().project(manualData(),operationLinks,now(),month);
+        var data=budgetData(month);
         var pages=SectionPlanFactView.pages(data,categorySections,planEdits,now(),month,section);int page=Math.max(0,Math.min(requestedPage,pages.size()-1));
         pending=Pending.NONE;saveSectionDraft(new SectionDraft(section,"","DETAIL",Integer.toString(page),month.toString(),"PLAN_VIEW",token));
         Screen screen=section.isBlank()?Screen.PLAN_FACT:Screen.PLAN_SECTION_DETAIL;if(navigation.current()!=screen)navigation.open(screen);
@@ -1422,13 +1444,13 @@ public final class LocalBotEngine {
         cachedIncomeSources=catalog.all().stream().filter(c->!categorySections.hidden(c)).toList();return cachedIncomeSources;
     }
     private boolean incomeSource(String name){return incomeSources().stream().anyMatch(c->categoryKey(c).equals(categoryKey(name)));}
-    private List<String> expenseSections(){return categorySections.allSections().stream().filter(s->!categoryKey(s).equals(categoryKey("Доходы"))).filter(s->categories().stream().anyMatch(c->!incomeSource(c)&&sectionOf(c,YearMonth.from(now())).equals(s))).toList();}
+    private List<String> expenseSections(){return categorySections.allSections().stream().filter(s->!categoryKey(s).equals(categoryKey("Доходы"))).filter(s->financeos.core.SectionBudgets.total(manualData().plans(),YearMonth.from(now()),s).isPresent()||categories().stream().anyMatch(c->!incomeSource(c)&&sectionOf(c,YearMonth.from(now())).equals(s))).toList();}
 
     private CategoryCatalog categoryCatalog() {
         var catalog=new CategoryCatalog();
         original.extras().categories().forEach(c->catalog.ensure(effectiveCategory(c,YearMonth.from(now()))));
-        manualData().plans().forEach(p->catalog.ensure(p.category()));
-        combined().plans().forEach(p->catalog.ensure(p.category()));
+        manualData().plans().stream().filter(p->!financeos.core.SectionBudgets.internal(p.category())).forEach(p->catalog.ensure(p.category()));
+        combined().plans().stream().filter(p->!financeos.core.SectionBudgets.internal(p.category())).forEach(p->catalog.ensure(p.category()));
         combined().transactions().stream().filter(t->t.entry().kind()!=EntryKind.TRANSFER&&!t.entry().category().isBlank()).forEach(t->catalog.ensure(t.entry().category()));
         categorySections.assignments().keySet().forEach(c->catalog.ensure(categorySections.canonical(c)));
         return catalog;
@@ -1496,7 +1518,7 @@ public final class LocalBotEngine {
       pending=Pending.NONE;navigation.main();return answer(skip?"🏠 Главное меню\nСтандартный набор не создан. Создайте разделы через «Ещё» → «Разделы».":"🏠 Главное меню\nСтандартные разделы и категории созданы. Их можно переименовывать и менять.");
     }
     private Set<String> usedExpenseCategories(){var used=new java.util.HashSet<String>();var data=manualData();data.transactions().stream().filter(t->t.entry().kind()==EntryKind.EXPENSE).forEach(t->used.add(t.entry().category()));data.plans().forEach(p->used.add(p.category()));debtState.stream().filter(Debt::active).forEach(d->used.add(financeos.core.DebtBudgetService.category(d.name())));recurring.state().rules().stream().filter(r->r.kind()==EntryKind.EXPENSE).forEach(r->used.add(effectiveCategory(r.category(),YearMonth.from(now()))));return Set.copyOf(used);}
-    private financeos.core.CategorySections prunedCategories(){return financeos.core.CategoryMaintenance.prune(categorySections,categoryCatalog().all().stream().filter(c->!incomeSource(c)).toList(),usedExpenseCategories());}
+    private financeos.core.CategorySections prunedCategories(){return financeos.core.CategoryMaintenance.prune(categorySections,java.util.stream.Stream.concat(categoryCatalog().all().stream().filter(c->!incomeSource(c)),manualData().plans().stream().filter(p->financeos.core.SectionBudgets.internal(p.category())).map(BudgetPlan::category)).distinct().toList(),usedExpenseCategories());}
     private String pruneFingerprint(){return sectionsFingerprint()+"|"+new java.util.TreeSet<>(usedExpenseCategories());}
     private Optional<BotReply> previewUnusedCategories(){var next=prunedCategories();long count=next.archived().size()-categorySections.archived().size();saveSectionDraft(new SectionDraft("","","PRUNE","",YearMonth.from(now()).toString(),"",pruneFingerprint()));pending=Pending.NONE;return open(Screen.CATEGORY_PRUNE,"Убрать неиспользуемые категории · "+count+"?\nПроверены расходы за всё время, планы всех месяцев, активные долги и регулярные платежи. История и суммы сохранятся; категории попадут в архив, пустые разделы будут убраны.");}
     private Optional<BotReply> confirmUnusedCategories(){if(navigation.current()!=Screen.CATEGORY_PRUNE||!sectionDraft().action().equals("PRUNE")||!sectionDraft().expected().equals(pruneFingerprint()))return answer("Данные изменились. Запустите проверку заново.");var next=prunedCategories();if(!next.equals(categorySections)){undo.remember(snapshot());categorySections=next;}return sectionsHome();}
@@ -1523,6 +1545,7 @@ public final class LocalBotEngine {
         if((d.action().equals("CREATE_CATEGORY")||d.action().equals("RENAME_CATEGORY"))&&categoryKnown(d.value())&&!categoryKey(categorySections.canonical(d.value())).equals(categoryKey(d.category())))return answer("Категория уже существует. Изменение не сохранено.");
         var next=switch(d.action()){case "CREATE_SECTION"->categorySections.create(d.value());case "RENAME_SECTION"->categorySections.renameSection(d.section(),d.value());case "DELETE_SECTION"->categorySections.deleteSection(d.section(),d.value().isBlank()?financeos.core.CategorySections.OTHER:d.value());case "CREATE_CATEGORY"->categorySections.assign(d.value(),d.section());case "RENAME_CATEGORY"->categorySections.renameCategory(d.category(),d.value(),d.section());case "MOVE_CATEGORY"->categorySections.assign(d.category(),d.value());case "MERGE_CATEGORY"->categorySections.renameCategory(d.category(),d.value(),categorySections.section(d.value()));case "ARCHIVE_CATEGORY"->categorySections.archive(d.category());case "RESTORE_CATEGORY"->categorySections.assign(d.category(),categorySections.section(d.category()));default->throw new IllegalArgumentException("Неизвестное действие.");};
         if(d.action().equals("MERGE_CATEGORY")&&(!categoryKnown(d.value())||debtCategory(d.category())||debtCategory(d.value())||incomeSource(d.category())!=incomeSource(d.value())))return answer("Эти категории объединять нельзя.");
+        if(!financeos.core.SectionBudgets.validAllocations(next.apply(new financeos.core.DebtBudgetService().project(manualData(),operationLinks,now())).plans(),next))return sectionAllocationOverflow();
         if(next.equals(categorySections))return sectionsHome();undo.remember(snapshot());categorySections=next;return sectionsHome().map(r->{var actions=new ArrayList<MenuButton>(r.buttons()==null?MenuCatalog.buttons(r.screen()):r.buttons());actions.add(new MenuButton("↩️ Отменить изменение","/undo"));return new BotReply("✅ Изменение сохранено. Можно отменить.\n"+r.text(),r.screen(),r.imagePng(),actions);});
     }catch(IllegalArgumentException invalid){return answer("Изменение не сохранено. "+invalid.getMessage());}}
     private Optional<BotReply> planSections(){var month=selectedPlanMonth();saveSectionDraft(new SectionDraft("","","","",month.toString(),"PLAN_VIEW",""));pending=Pending.PLAN_SECTION_PICK;navigation.open(Screen.OPERATION_SECTIONS);return answer("📂 Выберите раздел · "+month);}
@@ -1542,7 +1565,7 @@ public final class LocalBotEngine {
     private boolean debtCategory(String name) { return debtState.stream().anyMatch(d -> categoryKey(name).equals(categoryKey(d.name())) || categoryKey(name).equals(categoryKey(financeos.core.DebtBudgetService.category(d.name())))); }
     private List<BudgetPlan> editablePlans(YearMonth month) {
         return new financeos.core.BudgetService().breakdown(month, manualData().plans(), List.of()).stream()
-                .filter(p -> !debtCategory(p.category())).map(p -> new BudgetPlan(month, p.category(), p.planned())).toList();
+                .filter(p -> !debtCategory(p.category())&&!financeos.core.SectionBudgets.internal(p.category())).map(p -> new BudgetPlan(month, p.category(), p.planned())).toList();
     }
     private Optional<BotReply> beginPlanEdit(YearMonth month) {
         if (month.isBefore(YearMonth.from(now()))) return answer("Изменять план можно за текущий или будущий месяц. Выберите месяц в план/факте.");
@@ -1580,6 +1603,7 @@ public final class LocalBotEngine {
             var draft = planDraft(); YearMonth month = YearMonth.parse(draft.month());
             String name = rename ? effectiveCategory(text.strip().replaceAll("\\s+", " "),month) : draft.source();
             BigDecimal amount = rename ? Money.of(draft.amount()) : Money.of(text);
+            if(!sectionAllocationFits(month,name,amount,draft.source()))return sectionAllocationOverflow();
             if (name.isBlank() || name.length() > 80 || amount.signum() < 0) throw new IllegalArgumentException();
             if (debtCategory(name)) return answer("Кредитные строки меняются через карточку долга. Выберите другое название.");
             if (editablePlans(month).stream().anyMatch(p -> !categoryKey(p.category()).equals(categoryKey(draft.source())) && categoryKey(p.category()).equals(categoryKey(name)))) return answer("Такая категория в этом месяце уже есть. Дубликат не создан.");
@@ -1596,6 +1620,7 @@ public final class LocalBotEngine {
             if (debtCategory(draft.source()) || debtCategory(draft.category())) return answer("Кредитная категория управляется карточкой долга.");
             if (editablePlans(month).stream().noneMatch(p -> categoryKey(p.category()).equals(categoryKey(draft.source())))) return answer("Исходная категория уже изменилась. Выберите её заново.");
             if (editablePlans(month).stream().anyMatch(p -> !categoryKey(p.category()).equals(categoryKey(draft.source())) && categoryKey(p.category()).equals(categoryKey(draft.category())))) return answer("Такая категория уже есть. Изменение не сохранено.");
+            if(!sectionAllocationFits(month,draft.category(),Money.of(draft.amount()),draft.source()))return sectionAllocationOverflow();
             var edit = new financeos.core.PlanEdit(month, draft.source(), draft.category(), Money.of(draft.amount()), !categorySections.aliases().isEmpty());
             undo.remember(snapshot()); planEdits.add(edit); pending = Pending.NONE;
             return planFact(month).map(r -> new BotReply("✅ План изменён. Остаток и свободные деньги пересчитаны. Можно отменить последнее изменение.\n\n" + r.text(), r.screen(), r.imagePng(), r.buttons()));
@@ -1622,10 +1647,10 @@ public final class LocalBotEngine {
         var text = new StringBuilder("📋 Копирование плана: ").append(preview.source()).append(" → ").append(target)
                 .append("\nБудут добавлены категории: ").append(preview.additions().size());
         BigDecimal total = BigDecimal.ZERO;
-        for (var plan : preview.additions()) total = total.add(plan.amount());
+        for (var plan : financeos.core.SectionBudgets.project(new LegacyUserData(BigDecimal.ZERO,now(),List.of(),preview.additions()),categorySections,now(),this::sectionOf).plans()) total = total.add(plan.amount());
         text.append(" на ").append(money(total)).append(" ₽.");
         for (var plan : preview.additions().stream().limit(20).toList()) {
-            text.append("\n").append(plan.category()).append(" · ").append(money(plan.amount())).append(" ₽");
+            text.append("\n").append(financeos.core.SectionBudgets.display(plan.category())).append(" · ").append(money(plan.amount())).append(" ₽");
         }
         if (preview.additions().size() > 20) text.append("\nПоказаны первые 20 категорий из ").append(preview.additions().size()).append('.');
         text.append("\nУже существующих категорий оставлено без изменений: ").append(preview.retained())
@@ -1660,8 +1685,9 @@ public final class LocalBotEngine {
             var additions = new ArrayList<BudgetPlan>();
             for (var item : chosen) {
                 if (!used.add(categoryKey(item.category()))) return answer("Категория уже есть в целевом месяце. Измените название, чтобы не создавать дубликат.");
-                additions.add(new BudgetPlan(target, catalog.ensure(item.category()), Money.of(item.amount())));
+                additions.add(new BudgetPlan(target, (financeos.core.SectionBudgets.internal(item.category())?item.category():catalog.ensure(item.category())), Money.of(item.amount())));
             }
+            var proposed=new ArrayList<>(manualData().plans());proposed.addAll(additions);if(!financeos.core.SectionBudgets.validAllocations(proposed,categorySections))return sectionAllocationOverflow();
             undo.remember(snapshot());
             for(var addition:additions)reviveDeletedPlan(addition.month(),addition.category(),addition.amount());
             localPlans.addAll(additions);
@@ -1715,7 +1741,7 @@ public final class LocalBotEngine {
             savePlanCopyDraft(new PlanCopyDraft(draft.source(), draft.target(), draft.expected(), items, -1));
             pending = Pending.PLAN_COPY_CONFIRM; navigation.open(Screen.PLAN_COPY_CONFIRM);
             var view = new StringBuilder("📋 Предпросмотр · ").append(draft.source()).append(" → ").append(draft.target());
-            for (var item : items) view.append("\n").append(item.category()).append(" · ").append(item.amount()).append(" ₽");
+            for (var item : items) view.append("\n").append(financeos.core.SectionBudgets.display(item.category())).append(" · ").append(item.amount()).append(" ₽");
             return answer(view.append("\nИзменения ещё не сохранены. Подтвердите копирование.").toString());
         } catch (RuntimeException invalid) { return answer("Введите «название; сумма», например «Продукты; 12000.50». Сумма не может быть отрицательной."); }
     }
@@ -1990,7 +2016,7 @@ public final class LocalBotEngine {
                 .map(e->new financeos.core.PlanEdit(e.month(),categorySections.canonical(e.source()),categorySections.canonical(e.category()),e.amount(),true,e.deleted())).toList());
     }
 
-    private LegacyUserData combined() { return new financeos.core.DebtBudgetService().project(manualData(), operationLinks, now()); }
+    private LegacyUserData combined() { return budgetData(); }
 
     private BotUndoState snapshot() { return new BotUndoState(List.copyOf(localEntries), List.copyOf(localPlans),
             List.copyOf(debtState), List.copyOf(goalState), Map.copyOf(limitState),
@@ -2065,7 +2091,7 @@ public final class LocalBotEngine {
                 yield months.stream().map(YearMonth::toString).toList();
             }
             case PLAN_EDIT_SELECT -> editablePlans(selectedPlanMonth()).stream().filter(p->sectionDraft().section().isBlank()||sectionOf(p.category(),selectedPlanMonth()).equals(sectionDraft().section())).map(BudgetPlan::category).toList();
-            case PLAN_COPY_ITEM -> planCopyDraft().items().stream().map(PlanCopyItem::category).toList();
+            case PLAN_COPY_ITEM -> planCopyDraft().items().stream().filter(i->!financeos.core.SectionBudgets.internal(i.category())).map(PlanCopyItem::category).toList();
             case PLAN_COPY_MONTH -> List.of(YearMonth.from(now()).toString(), YearMonth.from(now()).plusMonths(1).toString(), YearMonth.from(now()).plusMonths(2).toString());
             case INCOME_SECTION, INCOME_CATEGORY -> incomeSources();
             case EXPENSE_SECTION -> expenseSections();
@@ -2074,6 +2100,8 @@ public final class LocalBotEngine {
             case ARCHIVED_CATEGORY_PICK -> categoryCatalog().all().stream().filter(categorySections::hidden).toList();
             case EXPENSE_CATEGORY -> categories().stream().filter(c->!incomeSource(c)).filter(c->sectionDraft().section().isBlank()||sectionOf(c,YearMonth.from(now())).equals(sectionDraft().section())).toList();
             case PLAN -> categories();
+            case SECTION_BUDGET_MONTH -> List.of(YearMonth.from(now()).toString(),YearMonth.from(now()).plusMonths(1).toString(),YearMonth.from(now()).plusMonths(2).toString());
+            case SECTION_BUDGET_PICK -> categorySections.allSections().stream().filter(n->!categoryKey(n).equals(categoryKey("Доходы"))).toList();
             case DELETE_PLAN_MONTH -> {var months=new java.util.TreeSet<YearMonth>();months.add(YearMonth.from(now()));months.add(YearMonth.from(now()).plusMonths(1));manualData().plans().forEach(p->months.add(p.month()));yield months.stream().map(YearMonth::toString).toList();}
             case DELETE_PLAN_SECTION -> deletablePlans(selectedPlanMonth()).stream().map(p->sectionOf(p.category(),p.month())).distinct().toList();
             case DELETE_PLAN -> deletablePlans(selectedPlanMonth()).stream().filter(p->sectionOf(p.category(),p.month()).equals(sectionDraft().section())).map(BudgetPlan::category).toList();
@@ -2132,7 +2160,7 @@ public final class LocalBotEngine {
     private String choiceLabel(String value) {
         if(pending==Pending.REPORT_EXPENSE_CATEGORY)return value+" · "+PlanFactView.money(reportExpenseTotals().getOrDefault(value,BigDecimal.ZERO));
         if(pending==Pending.REPORT_EXPENSE_SECTION)return value+" · "+PlanFactView.money(reportExpenseTotals(true).getOrDefault(value,BigDecimal.ZERO));
-        if (pending == Pending.DELETE_PLAN) return value;
+        if (pending == Pending.DELETE_PLAN) return financeos.core.SectionBudgets.display(value);
         if (pending == Pending.EDIT_SELECT || pending == Pending.HISTORY_EDIT_SELECT) {
             var entry = findOperation(value).entry();
             return entry.date() + " · " + UiText.flow(displayKind(entry), entry.amount()) + " · " + entry.category() + "\n" + entry.description();

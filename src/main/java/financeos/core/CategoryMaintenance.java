@@ -16,7 +16,7 @@ public final class CategoryMaintenance {
  }
  public static CategorySections prune(CategorySections config,Collection<String> expenses,Set<String> used){
   var keep=new HashSet<String>();for(var name:used)keep.add(CategorySections.key(config.canonical(name)));
-  var next=config;for(var category:expenses)if(!keep.contains(CategorySections.key(config.canonical(category))))next=next.archive(category);
+  var next=config;for(var category:expenses)if(!SectionBudgets.internal(category)&&!keep.contains(CategorySections.key(config.canonical(category))))next=next.archive(category);
   var active=new HashSet<String>();for(var category:expenses)if(!next.hidden(category)||keep.contains(CategorySections.key(next.canonical(category))))active.add(next.section(category));
   for(var name:List.copyOf(next.names()))if(!CategorySections.key(name).equals(CategorySections.key("Доходы"))&&!CategorySections.key(name).equals(CategorySections.key(CategorySections.OTHER))&&!active.contains(name))next=next.deleteSection(name);
   return new CategorySections(next.names(),next.assignments(),next.aliases(),next.archived(),"READY");
