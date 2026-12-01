@@ -51,7 +51,7 @@ public final class ChartService {
     private ChartData plan(YearMonth month, List<BudgetPlan> plans, List<LedgerEntry> entries) {
         var lines = new BudgetService().breakdown(month, plans, entries);
         return new ChartData("План и факт · " + month,
-                lines.stream().map(BudgetLine::category).toList(),
+                lines.stream().map(line -> SectionBudgets.display(line.category())).toList(),
                 List.of(new ChartSeries("План, ₽", lines.stream().map(BudgetLine::planned).toList()),
                         new ChartSeries("Факт, ₽", lines.stream().map(BudgetLine::spent).toList())));
     }

@@ -26,7 +26,7 @@ public final class PlanFactView {
  static String block(Row r){
   BigDecimal over=r.spent().add(r.remaining()).subtract(r.planned()).max(BigDecimal.ZERO);
   String mark=!r.hasPlan()?"🟠":over.signum()>0?"🔴":r.remaining().signum()>0?"🟢":"⚪";
-  var s=new StringBuilder("\n\n").append(mark).append(" ").append(r.name());
+  var s=new StringBuilder("\n\n").append(mark).append(" ").append(SectionBudgets.display(r.name()));
   if(!r.hasPlan())return s.append("\nБез плана\nФакт · ").append(money(r.spent())).toString();
   s.append("\nПлан · ").append(money(r.planned())).append("\nФакт · ").append(money(r.spent()));
   if(r.remaining().signum()>0||over.signum()==0)s.append("\nОсталось по плану · ").append(money(r.remaining()));

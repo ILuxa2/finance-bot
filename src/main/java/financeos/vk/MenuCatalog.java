@@ -99,7 +99,7 @@ public final class MenuCatalog {
                     new MenuButton("📊 Сравнить месяцы", "/compare_months"))),
             Map.entry(Screen.PLANS, List.of(
                     new MenuButton("📊 План / факт", "/plan_fact"),
-                    new MenuButton("➕ Добавить план", "/add_plan"),
+                    new MenuButton("➕ Добавить план", "/add_plan"),new MenuButton("Бюджет раздела", "/section_budget"),
                     new MenuButton("🗑 Удалить план", "/delete_plan"),
                     new MenuButton("📋 Копировать план", "/plan_copy_month"), new MenuButton("✏️ Изменить", "/plan_edit_current"))),
             Map.entry(Screen.PLAN_FACT, List.of(

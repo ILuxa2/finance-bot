@@ -2,7 +2,7 @@ package financeos.vk;
 import financeos.core.*;import financeos.data.*;import java.math.BigDecimal;import java.time.*;import java.util.*;
 public final class SectionViews {
  public static String section(CategorySections config,List<PlanEdit> edits,String category,YearMonth month){
-  String name=config.canonical(category);for(int i=edits.size();i>=0;i--){String lookup=name;
+  String name=config.canonical(category);if(SectionBudgets.internal(name))return SectionBudgets.section(name);for(int i=edits.size();i>=0;i--){String lookup=name;
    if(config.assignments().keySet().stream().anyMatch(k->CategorySections.key(config.canonical(k)).equals(CategorySections.key(lookup))))return config.section(name);
    if(i>0){var e=edits.get(i-1);if(e.month().equals(month)&&CategorySections.key(config.canonical(e.category())).equals(CategorySections.key(name)))name=config.canonical(e.source());}
   }return CategorySections.OTHER;
