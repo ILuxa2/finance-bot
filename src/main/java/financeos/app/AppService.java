@@ -9,9 +9,14 @@ import java.security.*;
 import java.time.*;
 import java.util.*;
 
-/** Isolated QA budget and device grants. No production financial objects are read. */
+/** Scoped device grants: QA writes and a separate read-only personal projection. */
 public final class AppService {
     public static final String BUDGET = "qa-shared";
+    public static final String MAIN = "main-shared";
+    public interface PersonalReader { ObjectNode read() throws Exception; }
+    private PersonalReader personalReader;
+    public AppService personal(PersonalReader reader) { this.personalReader=Objects.requireNonNull(reader); return this; }
+    private boolean known(String budget) { return BUDGET.equals(budget) || (MAIN.equals(budget) && personalReader!=null); }
     private static final String BUDGET_KEY = "test-budgets/qa-shared.json";
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Base64.Encoder B64 = Base64.getUrlEncoder().withoutPadding();
@@ -46,7 +51,9 @@ public final class AppService {
         if(!valid) throw new Failure(status,code);
     }
     /** Invoked only after authenticated VK identity + chat membership validation. */
-    public void confirm(String code, long actor, long chat) throws Exception {
+    public void confirm(String code, long actor, long chat) throws Exception { confirm(code,actor,chat,BUDGET); }
+    public void confirm(String code, long actor, long chat,String budget) throws Exception {
+        require(known(budget),403,"budget_forbidden");
         require(members.contains(actor) && chat==peer,403,"member_required");
         require(code!=null && code.matches("[0-9]{10}\\.[0-9a-f]{64}"),400,"invalid_link_code");
         long issued=Long.parseLong(code.substring(0,10));
@@ -57,12 +64,12 @@ public final class AppService {
             if(old.isPresent()) {
                 var existing=object(old.get().bytes());
                 require(existing.path("actor").asLong()==actor && existing.path("issued").asLong()==issued
-                        && !existing.path("revoked").asBoolean() && existing.path("expires").asLong()>now(),
+                        && budget.equals(existing.path("budgetId").asText()) && !existing.path("revoked").asBoolean() && existing.path("expires").asLong()>now(),
                         409,"link_already_used");
                 return; // callback retries never extend the grant lifetime
             }
             var grant=JSON.createObjectNode().put("actor",actor).put("issued",issued)
-                    .put("expires",now()+7*86400).put("budgetId",BUDGET).put("revoked",false);
+                    .put("expires",now()+7*86400).put("budgetId",budget).put("revoked",false);
             if(store.save(key,null,JSON.writeValueAsBytes(grant))) return;
         }
         throw new Failure(409,"concurrent_change");
@@ -73,13 +80,13 @@ public final class AppService {
         byte[] raw=Base64.getUrlDecoder().decode(proof);
         require(raw.length==32 && B64.encodeToString(raw).equals(proof),400,"invalid_device_proof");
         String id=hash(raw);
-        var grant=readGrant(id);
+        var grant=readGrant(id); String budget=grant.path("budgetId").asText();
         long expires=now()+900;
         var payload=JSON.createObjectNode().put("grant",id).put("actor",grant.path("actor").asLong())
-                .put("budgetId",BUDGET).put("issued",now()).put("expires",expires);
+                .put("budgetId",budget).put("issued",now()).put("expires",expires);
         String encoded=B64.encodeToString(JSON.writeValueAsBytes(payload));
         return JSON.createObjectNode().put("accessToken",encoded+"."+signature(encoded))
-                .put("accountId","vk-"+grant.path("actor").asLong()).put("budgetId",BUDGET)
+                .put("accountId","vk-"+grant.path("actor").asLong()).put("budgetId",budget).put("readOnly",MAIN.equals(budget))
                 .put("expiresAt",Instant.ofEpochSecond(expires).toString())
                 .put("deviceExpiresAt",Instant.ofEpochSecond(grant.path("expires").asLong()).toString());
     }
@@ -89,7 +96,7 @@ public final class AppService {
         require(value.isPresent(),401,"confirmation_required");
         var grant=object(value.get().bytes());
         require(!grant.path("revoked").asBoolean() && grant.path("expires").asLong()>now()
-                && BUDGET.equals(grant.path("budgetId").asText())
+                && known(grant.path("budgetId").asText())
                 && members.contains(grant.path("actor").asLong()),401,"device_expired");
         return grant;
     }
@@ -98,7 +105,7 @@ public final class AppService {
         return B64.encodeToString(mac.doFinal(("financeos-app-v1."+encoded).getBytes(StandardCharsets.US_ASCII)));
     }
     private ObjectNode authorize(String token,String budget) throws Exception {
-        require(BUDGET.equals(budget),403,"budget_forbidden");
+        require(budget==null || known(budget),403,"budget_forbidden");
         require(token!=null && token.length()<1024 && token.matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{43}"),401,"session_invalid");
         String[] parts=token.split("\\.");
         require(MessageDigest.isEqual(signature(parts[0]).getBytes(StandardCharsets.US_ASCII),
@@ -106,13 +113,14 @@ public final class AppService {
         var claims=object(Base64.getUrlDecoder().decode(parts[0]));
         long issued=claims.path("issued").asLong(), expires=claims.path("expires").asLong();
         require(issued<=now()+30 && expires>now() && expires-issued==900 && expires<=now()+930
-                && BUDGET.equals(claims.path("budgetId").asText()),401,"session_expired");
+                && known(claims.path("budgetId").asText()),401,"session_expired");
+        require(budget==null || budget.equals(claims.path("budgetId").asText()),403,"budget_forbidden");
         var grant=readGrant(claims.path("grant").asText());
-        require(claims.path("actor").asLong()==grant.path("actor").asLong(),401,"session_invalid");
+        require(claims.path("actor").asLong()==grant.path("actor").asLong() && claims.path("budgetId").asText().equals(grant.path("budgetId").asText()),401,"session_invalid");
         return claims;
     }
     public void revoke(String token) throws Exception {
-        var claims=authorize(token,BUDGET); String key=grantKey(claims.path("grant").asText());
+        var claims=authorize(token,null); String key=grantKey(claims.path("grant").asText());
         for(int n=0;n<6;n++) {
             var value=store.load(key).orElseThrow(); var grant=object(value.bytes());
             grant.put("revoked",true);
@@ -121,7 +129,7 @@ public final class AppService {
         throw new Failure(409,"concurrent_change");
     }
     public ObjectNode snapshot(String token,String budget) throws Exception {
-        authorize(token,budget); return project(budget());
+        authorize(token,budget); return MAIN.equals(budget)?personalReader.read():project(budget());
     }
     private ObjectNode budget() throws Exception {
         for(int n=0;n<6;n++) {
@@ -158,7 +166,7 @@ public final class AppService {
         return result;
     }
     public ObjectNode write(String token,String budget,JsonNode input) throws Exception {
-        authorize(token,budget); return writeChecked(input);
+        authorize(token,budget); require(BUDGET.equals(budget),403,"read_only_budget"); return writeChecked(input);
     }
     /** Explicit QA-only VK operation, authenticated by the existing processor. */
     public ObjectNode writeFromVk(long actor,long chat,JsonNode input) throws Exception {

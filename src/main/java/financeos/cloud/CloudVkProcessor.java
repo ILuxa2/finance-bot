@@ -289,6 +289,8 @@ public final class CloudVkProcessor implements Function<CloudVkProcessor.Trigger
                 outcome = Outcome.UNKNOWN;
                 if (store(stateKey).save(expected, updated)) {
                     outcome = Outcome.SAVED;
+                    if(financialChange || financeos.app.AppVkCommands.matches(event.text()) || "/start".equals(event.text()) || "/report".equals(event.text()))try{publishPersonal();}
+                    catch(Exception deferred){if(deferred instanceof InterruptedException)Thread.currentThread().interrupt();System.err.println("Personal projection deferred type="+deferred.getClass().getSimpleName());}
                     send(event, replies.get(key));
                     if(financialChange)try{retention().trimEvents();}catch(Exception maintenance){if(maintenance instanceof InterruptedException)Thread.currentThread().interrupt();System.err.println("Recovery retention deferred: "+maintenance.getClass().getSimpleName());}
                     return;
@@ -302,9 +304,17 @@ public final class CloudVkProcessor implements Function<CloudVkProcessor.Trigger
         }
     }
 
+    private void publishPersonal() throws Exception {
+        String target=System.getenv("FINANCEOS_APP_PERSONAL_BUCKET");
+        if(target==null || target.isBlank())return;
+        PersonalAppProjection.publish(store(stateKey),store(backupKey),
+                new ObjectStorageStateStore(http,storageEndpoint,target,"read-v1/main.json",iamToken),ownerId,chatPeerId,allowedUsers);
+    }
+
     private Result calculate(byte[] backup, String previousState, VkEvent event) throws Exception {
         if(!financeos.vk.ChatAccess.eventAllowed(event.userId(),event.peerId(),ownerId,chatPeerId,allowedUsers)||!financeos.vk.ChatAccess.afterActivation(event,ownerId,financeos.vk.ChatAccess.memberStart()))return new Result(Base64.getDecoder().decode(previousState),null);
         if(financeos.app.AppConfiguration.enabled() && financeos.app.AppVkCommands.matches(event.text())) {
+            if(event.text().startsWith("/app_link_main "))publishPersonal();
             return new Result(Base64.getDecoder().decode(previousState),financeos.app.AppVkCommands.handle(financeos.app.AppConfiguration.service(),event));
         }
         Path directory = Files.createTempDirectory("financeos-cloud-");
