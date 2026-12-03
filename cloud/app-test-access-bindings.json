@@ -1,0 +1,22 @@
+{
+  "bucketResourceId": "e3ejj899poftngf8d2a2",
+  "bucketName": "financeos-app-test-20261203",
+  "accessBindings": [
+    {
+      "roleId": "storage.uploader",
+      "subject": {
+        "type": "serviceAccount",
+        "id": "ajefkoc36mb0t28c0i5m"
+      }
+    },
+    {
+      "roleId": "storage.uploader",
+      "subject": {
+        "type": "serviceAccount",
+        "id": "aje55up4lgnlt0fj7ufg"
+      }
+    }
+  ],
+  "policyFile": "app-test-bucket-policy.json",
+  "scope": "bucket only; no folder/cloud-wide storage roles"
+}

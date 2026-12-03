@@ -1,0 +1,41 @@
+{
+  "dateMoscow": "2026-12-03",
+  "errorCode": "4a008320",
+  "rootCause": "Missing base storage IAM role on dedicated test bucket; a bucket policy alone did not authorize object writes",
+  "operationId": "e3ec3anqqnagiq3cfupp",
+  "role": "storage.uploader",
+  "scope": "financeos-app-test-20261203 only",
+  "serviceAccounts": [
+    "ajefkoc36mb0t28c0i5m",
+    "aje55up4lgnlt0fj7ufg"
+  ],
+  "verifiedWrites": [
+    {
+      "serviceAccount": "ajefkoc36mb0t28c0i5m",
+      "putStatus": 200,
+      "readBack": true
+    },
+    {
+      "serviceAccount": "aje55up4lgnlt0fj7ufg",
+      "putStatus": 200,
+      "readBack": true
+    }
+  ],
+  "anonymousChecks": [
+    {
+      "check": "private diagnostic object",
+      "status": 403
+    },
+    {
+      "check": "private bucket listing",
+      "status": 403
+    },
+    {
+      "check": "snapshot without session",
+      "status": 401
+    }
+  ],
+  "productionFinancialDataModified": false,
+  "apkUpdateRequired": false,
+  "deviceEndToEnd": "awaiting user retry with fresh ten-minute request"
+}

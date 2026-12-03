@@ -16,3 +16,9 @@ Validation: 68 executable Java test classes, 10 deployment guard tests; Flutter 
 Deployment uses a separate main-only manual GitHub Actions workflow `Deploy isolated app test`, preserving the current processor configuration except the declared app mode/bucket/signing-secret reference. It publishes app API first, then processor. The app function is initially private; public invocation is enabled only after preflight. Existing production deployment remains unchanged.
 
 Limitations: this is a single shared test budget, not public multi-tenant onboarding. Editing/deletion/undo, debts/goals, full planning and receipts in the native client are subsequent work. Used grants do not renew beyond seven days; cleanup of expired grant objects and distributed rate limiting must precede public onboarding. The default local Android signing certificate is for device testing, not store publication.
+
+## Infrastructure correction · 2026-12-03
+
+The first real VK confirmation exposed HTTP 403 on object write. The initial provisioning supplied a bucket policy but omitted base bucket IAM permissions. Object Storage checks IAM/ACL before evaluating the bucket policy. Both attached runtime service accounts now have `storage.uploader` scoped only to the dedicated test bucket; the existing prefix policy remains in place. No folder/cloud-wide storage roles were added and no production financial data changed.
+
+The required bindings are recorded in `cloud/app-test-access-bindings.json`; the policy is not a replacement for them. Verification performed actual synthetic PUT + read-back under both runtime identities, then verified anonymous file/list access remains 403 and an unauthenticated API snapshot remains 401. The old ten-minute device request expired during diagnosis, so the user must generate a fresh request; no APK update is required. See `docs/APP-LINK-INFRA-FIX-2026-12-03.json` for evidence. Phone sign-in still requires user confirmation.
