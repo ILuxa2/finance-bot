@@ -2009,6 +2009,37 @@ public final class LocalBotEngine {
         } catch (IllegalArgumentException invalid) { return answer("Удаление не выполнено. " + invalid.getMessage()); }
     }
 
+    /** Read-only app projection; shares the bot's balance, debt and envelope calculations. */
+    public synchronized com.fasterxml.jackson.databind.node.ObjectNode appSnapshot() {
+        var data=combined(); var now=now(); var month=YearMonth.from(now);
+        var report=new financeos.core.LegacyReportService().calculate(data,now);
+        var json=new com.fasterxml.jackson.databind.ObjectMapper();
+        var out=json.createObjectNode().put("schema",1).put("budgetId","main-shared")
+                .put("readOnly",true).put("asOf",now.toInstant().toString())
+                .put("balance",report.actualBalance().movePointRight(2).longValueExact())
+                .put("remainingPlans",report.remainingPlans().movePointRight(2).longValueExact());
+        var sections=out.putArray("sections");
+        for(var line:SectionViews.budget(data,categorySections,planEdits,now,month)) {
+            sections.addObject().put("name",line.category())
+                    .put("planned",line.planned().movePointRight(2).longValueExact())
+                    .put("spent",line.spent().movePointRight(2).longValueExact())
+                    .put("remaining",line.remaining().movePointRight(2).longValueExact());
+        }
+        var operations=out.putArray("operations");
+        var first=month.minusMonths(2).atDay(1);
+        out.put("historyFrom",first.toString());
+        data.transactions().stream().filter(t->!t.timestamp().isAfter(now) && !t.entry().date().isAfter(now.toLocalDate())
+                && !t.entry().date().isBefore(first))
+                .sorted(java.util.Comparator.comparing((LegacyUserData.TimedEntry t)->t.entry().date()).thenComparing(t->t.timestamp()).reversed())
+                .forEach(t->{var e=t.entry();var link=operationLinks.get(e.id());
+                    String kind=link==null?e.kind().name().toLowerCase(java.util.Locale.ROOT):link.type().name().toLowerCase(java.util.Locale.ROOT);
+                    operations.addObject().put("id",e.id()).put("date",e.date().toString())
+                            .put("category",e.category()).put("section",sectionOf(e.category(),YearMonth.from(e.date())))
+                            .put("kopecks",e.amount().movePointRight(2).longValueExact()).put("income",e.kind()==EntryKind.INCOME)
+                            .put("kind",kind).put("comment",e.description());});
+        return out;
+    }
+
     private LegacyUserData manualData() {
         var raw=operationEditor.combined(original, localEntries, localPlans, debtState, goalState, limitState, operationLinks, deletedIds);
         var legacy=planEditor.apply(raw,planEdits.stream().filter(e->!e.canonical()).toList());

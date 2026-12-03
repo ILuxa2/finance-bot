@@ -22,7 +22,7 @@ def payloads(meta,content,version,commit,cfg):
     required=("FINANCEOS_VK_USER_ID","FINANCEOS_VK_CHAT_PEER_ID")
     if any(not re.fullmatch(r"[0-9]+",environment.get(k,"")) for k in required):raise RuntimeError("Invalid VK identity configuration")
     if not re.fullmatch(r"[0-9,]*",environment.get("FINANCEOS_VK_MEMBER_IDS","")):raise RuntimeError("Invalid member list")
-    app_env={"FINANCEOS_APP_MODE":"test","FINANCEOS_APP_BUCKET":cfg["bucket"]}
+    app_env={"FINANCEOS_APP_MODE":"test","FINANCEOS_APP_BUCKET":cfg["bucket"],"FINANCEOS_APP_PERSONAL_BUCKET":"financeos-app-read-20261203"}
     for k,v in app_env.items():
         if k in environment and environment[k]!=v:raise RuntimeError("Conflicting app configuration")
     environment.update(app_env)
