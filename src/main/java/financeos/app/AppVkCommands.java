@@ -9,12 +9,15 @@ import java.time.*;
 /** Opt-in test commands; normal bot operations are never redirected here. */
 public final class AppVkCommands {
     public static boolean matches(String text) {
-        return text!=null && (text.startsWith("/app_link_main ") || text.startsWith("/app_link ") || text.equals("/app_test") || text.startsWith("/app_test_expense "));
+        return text!=null && (text.startsWith("/app_link_edit ") || text.startsWith("/app_link_main ") || text.startsWith("/app_link ") || text.equals("/app_test") || text.startsWith("/app_test_expense "));
     }
     public static BotReply handle(AppService service,VkEvent event) throws Exception {
         String text=event.text(),answer;
         try {
-            if(text.startsWith("/app_link_main ")) {
+            if(text.startsWith("/app_link_edit ")) {
+                service.confirm(text.substring(15).strip(),event.userId(),event.peerId(),AppService.MAIN,true);
+                answer="✅ Редактирование операций в приложении разрешено. Можно менять дату, сумму и комментарий. Баланс и связанные остатки пересчитываются.\nВернитесь в приложение и нажмите «Проверить подключение».";
+            } else if(text.startsWith("/app_link_main ")) {
                 service.confirm(text.substring(15).strip(),event.userId(),event.peerId(),AppService.MAIN);
                 answer="✅ Основной бюджет подключён для просмотра. Баланс, планы и операции доступны в приложении.\nЗапись из приложения выключена. Вернитесь в приложение и нажмите «Проверить подключение».";
             } else if(text.startsWith("/app_link ")) {

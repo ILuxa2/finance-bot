@@ -2009,6 +2009,18 @@ public final class LocalBotEngine {
         } catch (IllegalArgumentException invalid) { return answer("Удаление не выполнено. " + invalid.getMessage()); }
     }
 
+    /** Atomic in-memory edit. The cloud caller persists once using compare-and-swap. */
+    public synchronized void appEdit(String id,String date,String amount,String comment) {
+        if(deletedIds.contains(id))throw new IllegalArgumentException("Операция удалена.");
+        var dateChange=operationEditor.change(original,localEntries,debtState,goalState,operationLinks,id,financeos.core.OperationEditor.Field.DATE,date,now());
+        var amountChange=operationEditor.change(original,dateChange.entries(),dateChange.debts(),dateChange.goals(),operationLinks,id,financeos.core.OperationEditor.Field.AMOUNT,amount,now());
+        var finalChange=operationEditor.change(original,amountChange.entries(),amountChange.debts(),amountChange.goals(),operationLinks,id,financeos.core.OperationEditor.Field.COMMENT,comment.isEmpty()?"-":comment,now());
+        undo.remember(snapshot());
+        localEntries.clear();localEntries.addAll(finalChange.entries());
+        debtState.clear();debtState.addAll(finalChange.debts());
+        goalState.clear();goalState.addAll(finalChange.goals());
+    }
+
     /** Read-only app projection; shares the bot's balance, debt and envelope calculations. */
     public synchronized com.fasterxml.jackson.databind.node.ObjectNode appSnapshot() {
         var data=combined(); var now=now(); var month=YearMonth.from(now);

@@ -1,0 +1,42 @@
+package financeos.cloud;
+import com.fasterxml.jackson.databind.*;import com.fasterxml.jackson.databind.node.*;import com.sun.net.httpserver.HttpServer;
+import financeos.data.*;import financeos.vk.*;import java.net.*;import java.net.http.*;import java.nio.file.*;import java.time.*;import java.util.*;import java.util.concurrent.*;import java.util.concurrent.atomic.*;
+public final class AppEditTransactionTest {
+ static void check(boolean yes){if(!yes)throw new AssertionError();}
+ static String etag(byte[] bytes){return "\""+FinanceSnapshots.hash(bytes)+"\"";}
+ public static void main(String[] args)throws Exception {
+  var j=new ObjectMapper();var objects=new ConcurrentHashMap<String,byte[]>();var conflict=new AtomicBoolean(true);var lose=new AtomicBoolean(false);var commits=new AtomicInteger();
+  var sheets=new LinkedHashMap<String,List<Map<String,String>>>();LegacySheetSchema.headers().keySet().forEach(k->sheets.put(k,List.of()));
+  sheets.put("StartupState",List.of(Map.of("telegram_user_id","7","created_at","2026-12-01T10:00:00+03:00","total_balance","1000")));
+  byte[] base=j.writeValueAsBytes(Map.of("formatVersion",1,"sheets",sheets));var data=new LegacyDataMapper().user(sheets,"7");
+  var temp=Files.createTempFile("app-edit-test-",".json");byte[] state;
+  try {var engine=new LocalBotEngine(42,data,Clock.systemUTC());new LocalStateFile(temp,42,data).save(engine.exportState());var root=(ObjectNode)j.readTree(Files.readAllBytes(temp));
+   ((ArrayNode)root.path("entries")).addObject().put("timestamp","2026-12-02T10:00:00+03:00").put("id","local-1").put("date","2026-12-02").put("kind","EXPENSE").put("amount","10").put("category","Еда").put("description","before").put("planned",false);
+   root.put("nextEntryId",2);root.put("uiActorId",42);root.putObject("memberSessions").putObject("999").put("pendingCategory","keep-draft");root.put("unknownMetadata","preserved");state=j.writeValueAsBytes(root);
+  } finally {Files.deleteIfExists(temp);}
+  objects.put("/test-bucket/base.json",base);objects.put("/test-bucket/state.json",j.writeValueAsBytes(new CloudVkProcessor.Envelope(1,Base64.getEncoder().encodeToString(state),new LinkedHashMap<>(),new LinkedHashSet<>(),"",123)));
+  var server=HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(),0),0);
+  server.createContext("/test-bucket/",x->{try{String path=x.getRequestURI().getPath();var old=objects.get(path);if(x.getRequestMethod().equals("GET")){if(old==null){x.sendResponseHeaders(404,-1);return;}x.getResponseHeaders().set("ETag",etag(old));x.sendResponseHeaders(200,old.length);x.getResponseBody().write(old);}
+   else if(x.getRequestMethod().equals("PUT")){byte[] bytes=x.getRequestBody().readAllBytes();boolean valid=old==null?"*".equals(x.getRequestHeaders().getFirst("If-None-Match")):etag(old).equals(x.getRequestHeaders().getFirst("If-Match"));
+    if(!valid || (path.endsWith("state.json") && conflict.getAndSet(false))){x.sendResponseHeaders(412,-1);return;}
+    objects.put(path,bytes);if(path.endsWith("state.json")){commits.incrementAndGet();if(lose.getAndSet(false)){x.sendResponseHeaders(503,-1);return;}}
+    x.getResponseHeaders().set("ETag",etag(bytes));x.sendResponseHeaders(200,-1);
+   }else{x.sendResponseHeaders(405,-1);}
+  }finally{x.close();}});server.start();
+  try {
+   var endpoint=URI.create("http://localhost:"+server.getAddress().getPort());var client=HttpClient.newHttpClient();
+   var processor=new CloudVkProcessor(client,endpoint,endpoint.resolve("/history"),endpoint.resolve("/send"),endpoint.resolve("/members"),()->"synthetic","test-bucket","synthetic",99,42,2000000001L,"base.json","state.json",Set.of(42L));
+   var target=new ObjectStorageStateStore(client,endpoint,"test-bucket","read-v1/main.json",()->"synthetic");
+   var edit=j.createObjectNode().put("actor",42).put("requestId","edit-cloud-request01").put("operationId","local-1").put("expectedVersion",FinanceSnapshots.version(state)).put("date","2026-12-03").put("kopecks",2550).put("comment","after");
+   var result=j.readTree(processor.editVerified(edit,target));check(result.path("balance").asLong()==97450);check(commits.get()==1);
+   var envelope=j.readTree(objects.get("/test-bucket/state.json"));var next=j.readTree(Base64.getDecoder().decode(envelope.path("stateBase64").asText()));check(next.path("unknownMetadata").asText().equals("preserved"));check(next.path("memberSessions").path("999").path("pendingCategory").asText().equals("keep-draft"));check(envelope.path("lastConversationMessageId").asLong()==123);check(next.path("undoHistory").size()==1);
+   check(j.readTree(processor.editVerified(edit,target)).path("balance").asLong()==97450);check(commits.get()==1);
+   try{processor.editVerified(edit.deepCopy().put("requestId","edit-cloud-request02"),target);throw new AssertionError();}catch(financeos.app.AppService.Failure expected){check(expected.status==409);}
+   var second=edit.deepCopy().put("requestId","edit-cloud-request03").put("expectedVersion",result.path("financialVersion").asText()).put("kopecks",3000);lose.set(true);
+   try{processor.editVerified(second,target);throw new AssertionError();}catch(java.io.IOException expected){}
+   check(commits.get()==2);check(j.readTree(processor.editVerified(second,target)).path("balance").asLong()==97000);check(commits.get()==2);
+   check(Arrays.equals(base,objects.get("/test-bucket/base.json")));
+   System.out.println("App edit transaction: synthetic source, CAS retry, lost commit response, deduplication, conflict, private projection, recovery and shared drafts preserved");
+  } finally {server.stop(0);}
+ }
+}
