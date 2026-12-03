@@ -1,0 +1,39 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AppRuntime",
+      "Effect": "Allow",
+      "Principal": {
+        "CanonicalUser": "aje55up4lgnlt0fj7ufg"
+      },
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "Resource": "arn:aws:s3:::financeos-app-test-20261203/app-v1/*",
+      "Condition": {
+        "Bool": {
+          "aws:SecureTransport": "true"
+        }
+      }
+    },
+    {
+      "Sid": "VkDeviceConfirmation",
+      "Effect": "Allow",
+      "Principal": {
+        "CanonicalUser": "ajefkoc36mb0t28c0i5m"
+      },
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "Resource": "arn:aws:s3:::financeos-app-test-20261203/app-v1/*",
+      "Condition": {
+        "Bool": {
+          "aws:SecureTransport": "true"
+        }
+      }
+    }
+  ]
+}

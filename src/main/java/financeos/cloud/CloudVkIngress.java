@@ -116,7 +116,7 @@ public final class CloudVkIngress implements Function<CloudVkIngress.Request, Cl
         return value;
     }
 
-    static String eventId(VkEvent event) {
+    public static String eventId(VkEvent event) {
         try {
             String stable = event.type() + ':' + event.groupId() + ':' + event.peerId()
                     + ':' + event.eventId();

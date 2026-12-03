@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('all','core','vk','cloud','data','learning')][string]$Group = 'all',
+    [ValidateSet('all','core','vk','cloud','data','learning','app')][string]$Group = 'all',
     [string]$Name = '',
     [switch]$List,
     [switch]$NoBuild

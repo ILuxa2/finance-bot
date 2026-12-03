@@ -304,6 +304,9 @@ public final class CloudVkProcessor implements Function<CloudVkProcessor.Trigger
 
     private Result calculate(byte[] backup, String previousState, VkEvent event) throws Exception {
         if(!financeos.vk.ChatAccess.eventAllowed(event.userId(),event.peerId(),ownerId,chatPeerId,allowedUsers)||!financeos.vk.ChatAccess.afterActivation(event,ownerId,financeos.vk.ChatAccess.memberStart()))return new Result(Base64.getDecoder().decode(previousState),null);
+        if(financeos.app.AppConfiguration.enabled() && financeos.app.AppVkCommands.matches(event.text())) {
+            return new Result(Base64.getDecoder().decode(previousState),financeos.app.AppVkCommands.handle(financeos.app.AppConfiguration.service(),event));
+        }
         Path directory = Files.createTempDirectory("financeos-cloud-");
         Path backupFile = directory.resolve("base.json");
         Path stateFile = directory.resolve("state.json");
