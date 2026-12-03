@@ -15,6 +15,9 @@ public final class AppService {
     public static final String MAIN = "main-shared";
     public interface PersonalReader { ObjectNode read() throws Exception; }
     private PersonalReader personalReader;
+    public interface PersonalEditor { ObjectNode edit(long actor,JsonNode input) throws Exception; }
+    private PersonalEditor personalEditor;
+    public AppService editable(PersonalEditor editor){this.personalEditor=Objects.requireNonNull(editor);return this;}
     public AppService personal(PersonalReader reader) { this.personalReader=Objects.requireNonNull(reader); return this; }
     private boolean known(String budget) { return BUDGET.equals(budget) || (MAIN.equals(budget) && personalReader!=null); }
     private static final String BUDGET_KEY = "test-budgets/qa-shared.json";
@@ -52,7 +55,9 @@ public final class AppService {
     }
     /** Invoked only after authenticated VK identity + chat membership validation. */
     public void confirm(String code, long actor, long chat) throws Exception { confirm(code,actor,chat,BUDGET); }
-    public void confirm(String code, long actor, long chat,String budget) throws Exception {
+    public void confirm(String code, long actor, long chat,String budget) throws Exception {confirm(code,actor,chat,budget,false);}
+    public void confirm(String code,long actor,long chat,String budget,boolean editing) throws Exception {
+        require(!editing || (MAIN.equals(budget) && personalEditor!=null),403,"editing_unavailable");
         require(known(budget),403,"budget_forbidden");
         require(members.contains(actor) && chat==peer,403,"member_required");
         require(code!=null && code.matches("[0-9]{10}\\.[0-9a-f]{64}"),400,"invalid_link_code");
@@ -64,12 +69,12 @@ public final class AppService {
             if(old.isPresent()) {
                 var existing=object(old.get().bytes());
                 require(existing.path("actor").asLong()==actor && existing.path("issued").asLong()==issued
-                        && budget.equals(existing.path("budgetId").asText()) && !existing.path("revoked").asBoolean() && existing.path("expires").asLong()>now(),
+                        && editing==existing.path("canEdit").asBoolean() && budget.equals(existing.path("budgetId").asText()) && !existing.path("revoked").asBoolean() && existing.path("expires").asLong()>now(),
                         409,"link_already_used");
                 return; // callback retries never extend the grant lifetime
             }
             var grant=JSON.createObjectNode().put("actor",actor).put("issued",issued)
-                    .put("expires",now()+7*86400).put("budgetId",budget).put("revoked",false);
+                    .put("expires",now()+7*86400).put("budgetId",budget).put("canEdit",editing).put("revoked",false);
             if(store.save(key,null,JSON.writeValueAsBytes(grant))) return;
         }
         throw new Failure(409,"concurrent_change");
@@ -83,10 +88,10 @@ public final class AppService {
         var grant=readGrant(id); String budget=grant.path("budgetId").asText();
         long expires=now()+900;
         var payload=JSON.createObjectNode().put("grant",id).put("actor",grant.path("actor").asLong())
-                .put("budgetId",budget).put("issued",now()).put("expires",expires);
+                .put("budgetId",budget).put("canEdit",grant.path("canEdit").asBoolean()).put("issued",now()).put("expires",expires);
         String encoded=B64.encodeToString(JSON.writeValueAsBytes(payload));
         return JSON.createObjectNode().put("accessToken",encoded+"."+signature(encoded))
-                .put("accountId","vk-"+grant.path("actor").asLong()).put("budgetId",budget).put("readOnly",MAIN.equals(budget))
+                .put("accountId","vk-"+grant.path("actor").asLong()).put("budgetId",budget).put("readOnly",MAIN.equals(budget) && !grant.path("canEdit").asBoolean()).put("canEdit",grant.path("canEdit").asBoolean())
                 .put("expiresAt",Instant.ofEpochSecond(expires).toString())
                 .put("deviceExpiresAt",Instant.ofEpochSecond(grant.path("expires").asLong()).toString());
     }
@@ -116,7 +121,7 @@ public final class AppService {
                 && known(claims.path("budgetId").asText()),401,"session_expired");
         require(budget==null || budget.equals(claims.path("budgetId").asText()),403,"budget_forbidden");
         var grant=readGrant(claims.path("grant").asText());
-        require(claims.path("actor").asLong()==grant.path("actor").asLong() && claims.path("budgetId").asText().equals(grant.path("budgetId").asText()),401,"session_invalid");
+        require(claims.path("actor").asLong()==grant.path("actor").asLong() && claims.path("canEdit").asBoolean()==grant.path("canEdit").asBoolean() && claims.path("budgetId").asText().equals(grant.path("budgetId").asText()),401,"session_invalid");
         return claims;
     }
     public void revoke(String token) throws Exception {
@@ -145,9 +150,9 @@ public final class AppService {
         }
         throw new Failure(409,"concurrent_change");
     }
-    private ObjectNode project(ObjectNode state) {
+    private ObjectNode project(ObjectNode state) throws Exception {
         var result=JSON.createObjectNode().put("schema",1).put("budgetId",BUDGET)
-                .put("revision",state.path("revision").asLong()).put("asOf",clock.instant().toString());
+                .put("revision",state.path("revision").asLong()).put("asOf",clock.instant().toString()).put("financialVersion",hash(JSON.writeValueAsBytes(state)));
         long balance=state.path("openingBalance").asLong();
         var spent=new HashMap<String,Long>(); var operations=result.putArray("operations");
         var month=YearMonth.now(clock.withZone(ZoneId.of("Europe/Moscow")));
@@ -165,6 +170,27 @@ public final class AppService {
         }
         return result;
     }
+    public ObjectNode edit(String token,String budget,JsonNode input)throws Exception {
+        var claims=authorize(token,budget);var clean=EditCommand.validate(input,clock);
+        if(MAIN.equals(budget)) {
+            require(claims.path("canEdit").asBoolean() && personalEditor!=null,403,"editing_not_approved");
+            return personalEditor.edit(claims.path("actor").asLong(),clean);
+        }
+        for(int n=0;n<6;n++) {
+            var value=store.load(BUDGET_KEY).orElseThrow();var state=object(value.bytes());
+            var requests=(ObjectNode)state.path("requests");String id="edit:"+clean.path("requestId").asText();
+            String digest=hash(JSON.writeValueAsBytes(clean));
+            if(requests.has(id)) {require(requests.path(id).asText().equals(digest),409,"request_id_reused");return project(state);}
+            require(clean.path("expectedVersion").asText().equals(hash(JSON.writeValueAsBytes(state))),409,"revision_conflict");
+            ObjectNode selected=null;for(var op:state.path("operations"))if(op.path("id").asText().equals(clean.path("operationId").asText()))selected=(ObjectNode)op;
+            require(selected!=null,400,"operation_not_found");
+            selected.put("date",clean.path("date").asText()).put("kopecks",clean.path("kopecks").asLong()).put("comment",clean.path("comment").asText());
+            state.put("revision",Math.addExact(state.path("revision").asLong(),1));requests.put(id,digest);
+            if(store.save(BUDGET_KEY,value.revision(),JSON.writeValueAsBytes(state)))return project(state);
+        }
+        throw new Failure(409,"concurrent_change");
+    }
+
     public ObjectNode write(String token,String budget,JsonNode input) throws Exception {
         authorize(token,budget); require(BUDGET.equals(budget),403,"read_only_budget"); return writeChecked(input);
     }

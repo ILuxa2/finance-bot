@@ -26,6 +26,7 @@ public final class AppConfiguration {
                 throw new AppService.Failure(503,"stored_data_invalid");
             return (com.fasterxml.jackson.databind.node.ObjectNode)node;
         });
+        if("true".equals(System.getenv("FINANCEOS_APP_EDIT_ENABLED")))service.editable(new PrivateAppEditor(Base64.getDecoder().decode(required("FINANCEOS_APP_SIGNING_KEY")),iam));
         return service;
     }
     private static String required(String key) {

@@ -47,6 +47,7 @@ public final class CloudAppApi implements Function<CloudAppApi.Request,CloudAppA
             Object result=switch(action) {
                 case "session" -> service.session(input.path("deviceProof").asText());
                 case "snapshot" -> service.snapshot(token,input.path("budgetId").asText());
+                case "edit" -> service.edit(token,input.path("budgetId").asText(),input.path("operation"));
                 case "write" -> service.write(token,input.path("budgetId").asText(),input.path("operation"));
                 case "logout" -> { service.revoke(token); yield Map.of("ok",true); }
                 default -> throw new AppService.Failure(404,"route_not_found");

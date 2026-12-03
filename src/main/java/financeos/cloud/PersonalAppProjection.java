@@ -23,9 +23,26 @@ public final class PersonalAppProjection {
             Files.write(local,state);
             var engine=new LocalBotEngine(owner,Set.of(owner,peer),data,clock,members);
             engine.restoreState(new LocalStateFile(local,owner,data).load().orElseThrow());
-            return engine.appSnapshot();
+            return engine.appSnapshot().put("financialVersion",FinanceSnapshots.version(state));
         } finally {Files.deleteIfExists(local);Files.deleteIfExists(base);Files.deleteIfExists(dir);}
     }
+    public static byte[] edit(byte[] backup,byte[] state,long owner,long peer,Set<Long> members,Clock clock,JsonNode input)throws Exception {
+        Path dir=Files.createTempDirectory("financeos-app-edit-");Path base=dir.resolve("base.json"),local=dir.resolve("state.json");
+        try {
+            Files.write(base,backup);var sheets=new LocalSheetBackupReader().read(base);var ids=new TreeSet<String>();
+            for(var row:sheets.get("StartupState")){String id=row.getOrDefault("telegram_user_id","");if(!id.isBlank())ids.add(id);}
+            if(ids.size()!=1)throw new IllegalStateException("Expected one budget");
+            var data=new LegacyDataMapper().user(sheets,ids.first());Files.write(local,state);
+            var file=new LocalStateFile(local,owner,data);var engine=new LocalBotEngine(owner,Set.of(owner,peer),data,clock,members);
+            engine.restoreState(file.load().orElseThrow());
+            engine.appEdit(input.path("operationId").asText(),input.path("date").asText(),java.math.BigDecimal.valueOf(input.path("kopecks").asLong(),2).toPlainString(),input.path("comment").asText());
+            file.save(engine.exportState());var saved=(ObjectNode)JSON.readTree(Files.readAllBytes(local));var original=(ObjectNode)JSON.readTree(state);
+            // Preserve each participant's navigation and pending drafts, and all unknown metadata.
+            var finance=FinanceSnapshots.project(Files.readAllBytes(local));finance.fields().forEachRemaining(e->original.set(e.getKey(),e.getValue()));
+            original.set("undoHistory",saved.path("undoHistory"));return JSON.writeValueAsBytes(original);
+        } finally {Files.deleteIfExists(local);Files.deleteIfExists(base);Files.deleteIfExists(dir);}
+    }
+
     public static void publish(ObjectStorageStateStore source,ObjectStorageStateStore base,
                                ObjectStorageStateStore target,long owner,long peer,Set<Long> members) throws Exception {
         for(int n=0;n<3;n++) {

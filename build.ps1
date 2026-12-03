@@ -17,6 +17,10 @@ try {
     }
     $jars = @(Get-ChildItem -Path (Join-Path $root '.m2\com\fasterxml\jackson') -Filter '*.jar' -Recurse | ForEach-Object FullName)
     $classpath = (@((Join-Path $root 'target\test-classes'), (Join-Path $root 'target\classes')) + $jars) -join ';'
+    & $java -cp $classpath financeos.cloud.AppEditTransactionTest
+    if ($LASTEXITCODE -ne 0) { throw 'App edit transaction checks failed' }
+    & $java -cp $classpath financeos.app.AppEditTest
+    if ($LASTEXITCODE -ne 0) { throw 'App edit checks failed' }
     & $java -cp $classpath financeos.app.PersonalAppTest
     if ($LASTEXITCODE -ne 0) { throw 'Personal app checks failed' }
     & $java -cp $classpath financeos.app.AppServiceTest
