@@ -83,9 +83,9 @@ public final class CloudVkProcessor implements Function<CloudVkProcessor.Trigger
         this.stateKey = stateKey;
     }
 
-    public static final class TriggerRequest { public java.util.List<Map<String, Object>> messages; public com.fasterxml.jackson.databind.JsonNode appEdit; }
+    public static final class TriggerRequest { public java.util.List<Map<String, Object>> messages; public Map<String,Object> appEdit; }
     @Override public String apply(TriggerRequest request) {
-        if(request!=null && request.appEdit!=null)return appEdit(request.appEdit);
+        if(request!=null && request.appEdit!=null)return appEdit(mapper.valueToTree(request.appEdit));
         return apply(request == null || request.messages == null ? null : Map.of("messages", request.messages));
     }
     public String apply(Map<String, Object> trigger) {
