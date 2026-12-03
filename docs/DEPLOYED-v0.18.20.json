@@ -1,0 +1,30 @@
+{
+  "dateMoscow": "2026-12-03",
+  "version": "0.18.20",
+  "commit": "de88261f089a5f5dfa0108e7c8a288141d0d65c3",
+  "pullRequest": "https://github.com/ILuxa2/finance-bot/pull/6",
+  "deploymentRun": "https://github.com/ILuxa2/finance-bot/actions/runs/47165226490",
+  "status": "success",
+  "api": {
+    "functionId": "d4e59d0ruti4smelqpps",
+    "versionId": "d4e5uha8qbll0t6pk2if",
+    "publicInvoke": true,
+    "budgetScope": "isolated synthetic qa-shared"
+  },
+  "processor": {
+    "functionId": "d4ep8ea2jl4ldogoilcm",
+    "versionId": "d4e6p7kmpb75ld5tesae",
+    "previousVersionId": "d4eu0gh3g681h546n51h"
+  },
+  "ingressChanged": false,
+  "remindersChanged": false,
+  "productionFinancialDataModified": false,
+  "externalSmokeChecks": {
+    "missingSession": 401,
+    "unknownDevice": 401,
+    "foreignBudget": 403,
+    "unauthorizedWrite": 401
+  },
+  "phoneLinking": "awaiting updated APK installation and user VK confirmation"
+}
+
