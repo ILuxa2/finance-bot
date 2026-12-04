@@ -334,7 +334,7 @@ public final class CloudVkProcessor implements Function<CloudVkProcessor.Trigger
             byte[] updated=mapper.writeValueAsBytes(new Envelope(1,Base64.getEncoder().encodeToString(result.state()),replies,envelope.notified(),envelope.morningDate(),envelope.lastConversationMessageId()));
             if(!store(stateKey).save(current.etag(),updated))continue;
             var projection=target.load();
-            if(changed || projection.isEmpty() || !mapper.readTree(projection.get().bytes()).has("cachedViews") || !FinanceSnapshots.version(result.state()).equals(mapper.readTree(projection.get().bytes()).path("financialVersion").asText()))PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);
+            if(changed || projection.isEmpty() || !mapper.readTree(projection.get().bytes()).has("cachedViews") || PersonalAppProjection.stale(mapper.readTree(projection.get().bytes()),Clock.systemUTC()) || !FinanceSnapshots.version(result.state()).equals(mapper.readTree(projection.get().bytes()).path("financialVersion").asText()))PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);
             var out=mapper.createObjectNode();out.set("dialog",result.dialog());out.set("snapshot",mapper.readTree(target.load().orElseThrow().bytes()));return mapper.writeValueAsString(out);
         }
         throw new financeos.app.AppService.Failure(409,"concurrent_change");

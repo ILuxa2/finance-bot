@@ -20,6 +20,7 @@ public final class AppWorkspaceTest {
   sheets.put("BudgetPlan",List.of(Map.of("telegram_user_id","7","month","2026-12","category","Еда","planned_amount","100")));
   backup=J.writeValueAsBytes(Map.of("formatVersion",1,"sheets",sheets));var data=new LegacyDataMapper().user(sheets,"7");var temp=Files.createTempFile("native-test-",".json");
   try{var engine=new LocalBotEngine(42,data,CLOCK);new LocalStateFile(temp,42,data).save(engine.exportState());var root=(ObjectNode)J.readTree(Files.readAllBytes(temp));root.put("pendingCategory","VK draft preserved");root.put("unknown","preserved");state=J.writeValueAsBytes(root);}finally{Files.deleteIfExists(temp);}
+  var dayView=J.createObjectNode().put("asOf","2026-12-04T20:59:00Z");check(!PersonalAppProjection.stale(dayView,Clock.fixed(Instant.parse("2026-12-04T20:59:59Z"),ZoneOffset.UTC)));check(PersonalAppProjection.stale(dayView,Clock.fixed(Instant.parse("2026-12-04T21:00:00Z"),ZoneOffset.UTC)));
   String a="a".repeat(64),b="b".repeat(64);send(a,"/start");send(a,"/defaults_skip");send(a,"/expense");send(a,"Еда");send(b,"/start");send(a,"10, synthetic expense");check(balance()==99000);
   var root=J.readTree(state);check(root.path("pendingCategory").asText().equals("VK draft preserved"));check(root.path("unknown").asText().equals("preserved"));check(root.path("appSessions").size()==2);
   send(a,"/edit_operations");send(a,"local-1");var card=send(a,"/edit_delete");check(card.path("text").asText().contains("Удал"));send(a,"/edit_delete_confirm");check(balance()==100000);send(a,"/undo");check(balance()==99000);

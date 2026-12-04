@@ -11,6 +11,8 @@ import java.util.*;
 /** A separate private read model. Source financial objects are only read. */
 public final class PersonalAppProjection {
     private static final ObjectMapper JSON=new ObjectMapper();
+    public static boolean stale(JsonNode snapshot,Clock clock){try{return !Instant.parse(snapshot.path("asOf").asText()).atZone(ZoneId.of("Europe/Moscow")).toLocalDate().equals(LocalDate.now(clock.withZone(ZoneId.of("Europe/Moscow"))));}catch(java.time.DateTimeException invalid){return true;}}
+
     public static ObjectNode render(byte[] backup,byte[] state,long owner,long peer,Set<Long> members,Clock clock) throws Exception {
         Path dir=Files.createTempDirectory("financeos-personal-read-");
         Path base=dir.resolve("base.json"),local=dir.resolve("state.json");
