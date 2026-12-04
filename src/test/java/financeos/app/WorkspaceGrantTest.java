@@ -17,5 +17,6 @@ public final class WorkspaceGrantTest {
   AppServiceTest.denied(403,()->service.edit(old,AppService.MAIN,append));
   AppServiceTest.check(service.edit(session.path("accessToken").asText(),AppService.MAIN,append).path("actor").asLong()==123);
   AppServiceTest.denied(400,()->EditCommand.validate(append.deepCopy().put("kopecks",-1),clock));
+  var transaction=j.createObjectNode().put("action","transaction").put("requestId","cached-form-00001").put("expectedVersion","a".repeat(64));transaction.putArray("commands").add("/set_limit").add("10");AppServiceTest.denied(403,()->service.edit(old,AppService.MAIN,transaction));AppServiceTest.check(service.edit(session.path("accessToken").asText(),AppService.MAIN,transaction).path("actor").asLong()==123);
  }
 }

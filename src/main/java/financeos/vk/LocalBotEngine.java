@@ -2020,6 +2020,28 @@ public final class LocalBotEngine {
         appSnapshot();
     }
 
+    /** A locally prepared form: all steps execute in a temporary engine, with one final mutation. */
+    public synchronized void appTransaction(com.fasterxml.jackson.databind.JsonNode commands) {
+        if(commands.isArray()&&commands.size()==2&&commands.get(0).asText().equals("/native_plan_edit")){
+            try{var n=new com.fasterxml.jackson.databind.ObjectMapper().readTree(commands.get(1).asText());var month=YearMonth.parse(n.path("month").asText());String source=n.path("source").asText(),name=n.path("category").asText().strip();var amount=Money.of(n.path("amount").asText());if(name.isBlank()||name.length()>80||amount.signum()<0||amount.precision()>14)throw new IllegalArgumentException("Invalid plan");var before=snapshot();savePlanDraft(new PlanDraft(month.toString(),source,name,amount.toPlainString(),planEditor.fingerprint(manualData().plans(),month)));pending=Pending.PLAN_EDIT_CONFIRM;navigation.open(Screen.PLAN_EDIT_CONFIRM);confirmPlanEdit(Pending.PLAN_EDIT_CONFIRM);if(pending!=Pending.NONE||snapshot().equals(before))throw new IllegalArgumentException("Plan rejected");appSnapshot();return;}catch(java.io.IOException malformed){throw new IllegalArgumentException("Invalid plan",malformed);}
+        }
+        if(commands.isArray()&&commands.size()==2&&commands.get(0).asText().equals("/native_receipt")){
+            try{var n=new com.fasterxml.jackson.databind.ObjectMapper().readTree(commands.get(1).asText());String fingerprint=n.path("fingerprint").asText();if(!fingerprint.matches("[a-f0-9]{32}")||!n.path("parts").isArray()||n.path("parts").isEmpty()||n.path("parts").size()>30||n.path("store").asText().length()>80||Money.of(n.path("total").asText()).compareTo(Money.of("10000000"))>0)throw new IllegalArgumentException("Invalid receipt");var parts=new ArrayList<ReceiptFlow.Part>();for(var p:n.path("parts"))parts.add(new ReceiptFlow.Part(p.path("category").asText(),p.path("amount").asText()));var before=snapshot();receiptResult(new ReceiptFlow.Result(new ReceiptFlow.Draft("native",n.path("total").asText(),n.path("date").asText(),n.path("store").asText(),fingerprint,parts,"REVIEW","",false,false,0),"",List.of(),true,false));if(snapshot().equals(before)||pending!=Pending.NONE)throw new IllegalArgumentException("Receipt rejected");appSnapshot();return;}catch(java.io.IOException malformed){throw new IllegalArgumentException("Invalid receipt",malformed);}
+        }
+        var allowed=Set.of("/add_plan","/delete_plan","/delete_plan_confirm","/delete_plan_section_all","/section_budget","/section_budget_confirm","/plan_fact_month","/plan_edit","/plan_edit_current","/plan_edit_name","/plan_edit_amount","/plan_edit_confirm","/plan_copy_month","/plan_copy_confirm","/add_debt","/edit_debt","/pay_debt","/close_debt","/add_goal","/fund_goal","/close_goal","/salary_rule","/payment_rule","/regular_delete","/regular_confirm","/regular_accept","/regular_amount","/regular_skip","/set_limit","/transfer","/section_new","/section_pick","/section_categories","/section_rename","/section_delete","/category_new","/category_rename","/category_move","/category_archive","/category_merge","/category_archive_list","/section_confirm","/edit_operations","/edit_date","/edit_amount","/edit_comment","/edit_category","/edit_confirm","/edit_delete","/edit_delete_confirm","/undo","/defaults_setup","/defaults_confirm");
+        if(!commands.isArray()||commands.isEmpty()||commands.size()>16||!allowed.contains(commands.get(0).asText()))throw new IllegalArgumentException("Unsupported transaction");
+        pending=Pending.NONE;navigation.main();var before=snapshot();int i=0;String lastNotice="";
+        for(var c:commands){String text=c.asText();if(text.startsWith("/")&&!allowed.contains(text))throw new IllegalArgumentException("Unsupported command");
+            if(pending==Pending.PLAN_SECTION_PICK&&categoryKnown(text))handle(new VkEvent("message_new",1,allowedVkUserId,allowedVkUserId,"native-route-"+java.util.UUID.randomUUID(),sectionOf(text,selectedPlanMonth())));
+            var reply=handle(new VkEvent("message_new",1,allowedVkUserId,allowedVkUserId,"native-form-"+java.util.UUID.randomUUID(),text));
+            lastNotice=reply.map(BotReply::text).orElse("");
+            if(reply.isEmpty()||(++i<commands.size()&&!snapshot().equals(before)))throw new IllegalArgumentException("Form contains more than one mutation");
+        }
+        if(Set.of("/close_debt","/close_goal").contains(commands.get(0).asText())&&lastNotice.contains("уже закрыт")&&snapshot().equals(before))pending=Pending.NONE;
+        if(pending!=Pending.NONE||(snapshot().equals(before)&&!(Set.of("/close_debt","/close_goal").contains(commands.get(0).asText())&&lastNotice.contains("уже закрыт"))))throw new IllegalArgumentException("Form is incomplete or rejected; nothing saved");
+        appSnapshot();
+    }
+
     /** Atomic in-memory edit. The cloud caller persists once using compare-and-swap. */
     public synchronized void appEdit(String id,String date,String amount,String comment) {
         if(deletedIds.contains(id))throw new IllegalArgumentException("Операция удалена.");
@@ -2049,6 +2071,11 @@ public final class LocalBotEngine {
                     .put("remaining",line.remaining().movePointRight(2).longValueExact());
         }
         var catalog=out.putArray("catalog");
+        var resources=out.putObject("resources");resources.set("debts",json.valueToTree(debtState));resources.set("goals",json.valueToTree(goalState));var ruleResources=resources.putArray("rules");for(var r:recurring.state().rules())ruleResources.addObject().put("id",r.id()).put("kind",r.kind().name()).put("amount",r.amount().toPlainString()).put("dayOfMonth",r.dayOfMonth()).put("category",r.category()).put("description",r.description()).put("startsOn",r.startsOn().toString()).put("endsOn",r.endsOn()==null?"":r.endsOn().toString());var planResources=resources.putArray("plans");for(var p:manualData().plans())planResources.addObject().put("month",p.month().toString()).put("category",p.category()).put("amount",p.amount().toPlainString());resources.set("sections",json.valueToTree(categorySections.allSections()));resources.set("archived",json.valueToTree(categorySections.archived()));resources.set("limits",json.valueToTree(limitState));resources.set("pending",json.valueToTree(recurring.pendingThrough(now.toLocalDate()).stream().map(o->o.code()).toList()));
+        var cached=out.putObject("cachedViews");
+        var readCommands=List.of("/plans","/debts","/debt_list","/goals","/goal_list","/regular","/regular_list","/regular_pending","/forecast","/freedom","/health","/insights","/limits","/daily_limit","/morning_limit","/report","/sections","/preferences","/help","/commands");
+        for(var command:readCommands){var shadow=new LocalBotEngine(allowedVkUserId,original,clock);shadow.restoreState(exportState());shadow.pending=Pending.NONE;shadow.navigation.main();var reply=shadow.handle(new VkEvent("message_new",1,allowedVkUserId,allowedVkUserId,"cached-view-"+java.util.UUID.randomUUID(),command)).orElseThrow();cached.put(command,reply.text());}
+        var months=out.putObject("monthViews");for(int offset=-12;offset<=12;offset++){var selected=month.plusMonths(offset);months.put(selected.toString(),withMonthEnd(String.join("\n\n",SectionPlanFactView.pages(budgetData(selected),categorySections,planEdits,now,selected,"")),selected));}
         var receipts=out.putArray("nativeReceipts");for(var item:data.transactions())if(item.entry().id().startsWith("native-"))receipts.add(item.entry().id());
         for(var name:categories())if(!debtCategory(name))catalog.addObject().put("name",name).put("section",sectionOf(name,month)).put("income",incomeSource(name));
         var operations=out.putArray("operations");
