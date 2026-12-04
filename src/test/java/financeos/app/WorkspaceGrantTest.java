@@ -13,5 +13,9 @@ public final class WorkspaceGrantTest {
   AppServiceTest.denied(413,()->WorkspaceCommand.validate(command.deepCopy().put("photo","a".repeat(1200001)),clock));
   var signed=EditCommand.sign(new byte[32],123,command.deepCopy().put("device",fullHash),clock);AppServiceTest.check(EditCommand.verify(new byte[32],signed,clock,Set.of(123L)).path("action").asText().equals("workspace"));
   System.out.println("Full native grants: explicit approval, old grant isolation, edit-route escalation blocked, device binding, photo limits and signed actions passed");
+  var append=j.createObjectNode().put("action","append").put("requestId","offline-request-0001").put("expectedVersion","a".repeat(64)).put("date","2026-12-03").put("kopecks",123).put("comment","synthetic").put("kind","expense").put("category","Еда").put("section","Питание");
+  AppServiceTest.denied(403,()->service.edit(old,AppService.MAIN,append));
+  AppServiceTest.check(service.edit(session.path("accessToken").asText(),AppService.MAIN,append).path("actor").asLong()==123);
+  AppServiceTest.denied(400,()->EditCommand.validate(append.deepCopy().put("kopecks",-1),clock));
  }
 }

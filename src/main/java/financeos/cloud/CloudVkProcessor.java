@@ -334,7 +334,7 @@ public final class CloudVkProcessor implements Function<CloudVkProcessor.Trigger
             byte[] updated=mapper.writeValueAsBytes(new Envelope(1,Base64.getEncoder().encodeToString(result.state()),replies,envelope.notified(),envelope.morningDate(),envelope.lastConversationMessageId()));
             if(!store(stateKey).save(current.etag(),updated))continue;
             var projection=target.load();
-            if(changed || projection.isEmpty() || !FinanceSnapshots.version(result.state()).equals(mapper.readTree(projection.get().bytes()).path("financialVersion").asText()))PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);
+            if(changed || projection.isEmpty() || !mapper.readTree(projection.get().bytes()).has("catalog") || !FinanceSnapshots.version(result.state()).equals(mapper.readTree(projection.get().bytes()).path("financialVersion").asText()))PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);
             var out=mapper.createObjectNode();out.set("dialog",result.dialog());out.set("snapshot",mapper.readTree(target.load().orElseThrow().bytes()));return mapper.writeValueAsString(out);
         }
         throw new financeos.app.AppService.Failure(409,"concurrent_change");
@@ -345,12 +345,16 @@ public final class CloudVkProcessor implements Function<CloudVkProcessor.Trigger
             for(int n=0;n<6;n++) {
                 var current=store(stateKey).load().orElseThrow();var envelope=mapper.readValue(current.bytes(),Envelope.class);
                 var previous=Base64.getDecoder().decode(envelope.stateBase64());var saved=envelope.replies().get(request);
+                var permanent=mapper.readTree(previous).path("nativeRequests");String appendId=input.path("requestId").asText();
+                if("append".equals(input.path("action").asText())&&permanent.has(appendId)){if(!digest.equals(permanent.path(appendId).asText()))throw new financeos.app.AppService.Failure(409,"request_id_reused");PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);return new String(target.load().orElseThrow().bytes(),java.nio.charset.StandardCharsets.UTF_8);}
+                if("append".equals(input.path("action").asText())&&permanent.size()>=20000)throw new financeos.app.AppService.Failure(409,"native_receipts_full");
                 if(saved!=null) {
                     if(!digest.equals(saved.text()))throw new financeos.app.AppService.Failure(409,"request_id_reused");
                     PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);return new String(target.load().orElseThrow().bytes(),java.nio.charset.StandardCharsets.UTF_8);
                 }
-                if(!FinanceSnapshots.matchesVersion(previous,input.path("expectedVersion").asText())){PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);throw new financeos.app.AppService.Failure(409,"revision_conflict");}
+                if(!"append".equals(input.path("action").asText())&&!FinanceSnapshots.matchesVersion(previous,input.path("expectedVersion").asText())){PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);throw new financeos.app.AppService.Failure(409,"revision_conflict");}
                 byte[] backup=store(backupKey).load().orElseThrow().bytes();byte[] next=PersonalAppProjection.edit(backup,previous,ownerId,chatPeerId,allowedUsers,Clock.system(ZoneId.of("Europe/Moscow")),input);
+                if("append".equals(input.path("action").asText())){var nextNode=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.readTree(next);nextNode.withObject("/nativeRequests").put(appendId,digest);next=mapper.writeValueAsBytes(nextNode);}
                 var recovery=store(FinanceSnapshots.eventKey(previous,java.time.Instant.now()));
                 if(!recovery.save(null,FinanceSnapshots.encode(previous,java.time.Instant.now())))FinanceSnapshots.validate(recovery.load().orElseThrow().bytes());
                 var replies=new LinkedHashMap<>(envelope.replies());replies.put(request,new SavedReply(digest,Screen.MAIN,null,null,null,true).withFinancialChange(true));

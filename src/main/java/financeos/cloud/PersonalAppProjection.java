@@ -23,7 +23,8 @@ public final class PersonalAppProjection {
             Files.write(local,state);
             var engine=new LocalBotEngine(owner,Set.of(owner,peer),data,clock,members);
             engine.restoreState(new LocalStateFile(local,owner,data).load().orElseThrow());
-            return engine.appSnapshot().put("financialVersion",FinanceSnapshots.version(state));
+            var result=engine.appSnapshot().put("financialVersion",FinanceSnapshots.version(state));
+            var receipts=result.withArray("/nativeReceipts");var known=new HashSet<String>();for(var r:receipts)known.add(r.asText());JSON.readTree(state).path("nativeRequests").fieldNames().forEachRemaining(id->{if(known.add("native-"+id))receipts.add("native-"+id);});return result;
         } finally {Files.deleteIfExists(local);Files.deleteIfExists(base);Files.deleteIfExists(dir);}
     }
     public static byte[] edit(byte[] backup,byte[] state,long owner,long peer,Set<Long> members,Clock clock,JsonNode input)throws Exception {
@@ -35,11 +36,14 @@ public final class PersonalAppProjection {
             var data=new LegacyDataMapper().user(sheets,ids.first());Files.write(local,state);
             var file=new LocalStateFile(local,owner,data);var engine=new LocalBotEngine(owner,Set.of(owner,peer),data,clock,members);
             engine.restoreState(file.load().orElseThrow());
-            engine.appEdit(input.path("operationId").asText(),input.path("date").asText(),java.math.BigDecimal.valueOf(input.path("kopecks").asLong(),2).toPlainString(),input.path("comment").asText());
+            if("append".equals(input.path("action").asText()))engine.appAdd(input.path("requestId").asText(),input.path("kind").asText(),input.path("category").asText(),input.path("section").asText(),input.path("date").asText(),java.math.BigDecimal.valueOf(input.path("kopecks").asLong(),2),input.path("comment").asText());
+            else engine.appEdit(input.path("operationId").asText(),input.path("date").asText(),java.math.BigDecimal.valueOf(input.path("kopecks").asLong(),2).toPlainString(),input.path("comment").asText());
             file.save(engine.exportState());var saved=(ObjectNode)JSON.readTree(Files.readAllBytes(local));var original=(ObjectNode)JSON.readTree(state);
             // Preserve each participant's navigation and pending drafts, and all unknown metadata.
             var finance=FinanceSnapshots.project(Files.readAllBytes(local));finance.fields().forEachRemaining(e->original.set(e.getKey(),e.getValue()));
-            original.set("undoHistory",saved.path("undoHistory"));return JSON.writeValueAsBytes(original);
+            original.set("undoHistory",saved.path("undoHistory"));
+            if("append".equals(input.path("action").asText())){var authors=original.withObject("/operationAuthors");var prior=new HashSet<String>();for(var e:JSON.readTree(state).path("entries"))prior.add(e.path("id").asText());for(var e:saved.path("entries"))if(!prior.contains(e.path("id").asText()))authors.put(e.path("id").asText(),input.path("actor").asLong());}
+            return JSON.writeValueAsBytes(original);
         } finally {Files.deleteIfExists(local);Files.deleteIfExists(base);Files.deleteIfExists(dir);}
     }
 

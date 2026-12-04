@@ -11,6 +11,12 @@ public final class EditCommand {
  private static final ObjectMapper J=new ObjectMapper();
  public static ObjectNode validate(JsonNode n,Clock clock)throws AppService.Failure {
   if("workspace".equals(n.path("action").asText()))return WorkspaceCommand.validate(n,clock);
+  if("append".equals(n.path("action").asText())){
+   var copy=((ObjectNode)n).deepCopy();copy.put("operationId","new-operation");copy.remove("action");var out=validate(copy,clock);
+   String category=n.path("category").asText(),section=n.path("section").asText(),kind=n.path("kind").asText();
+   if(!Set.of("expense","income").contains(kind)||category.isBlank()||category.length()>80||section.isBlank()||section.length()>80||category.chars().anyMatch(Character::isISOControl)||section.chars().anyMatch(Character::isISOControl))throw new AppService.Failure(400,"invalid_operation");
+   out.remove("operationId");return out.put("action","append").put("category",category).put("section",section).put("kind",kind);
+  }
   String id=n.path("requestId").asText(),op=n.path("operationId").asText(),version=n.path("expectedVersion").asText(),date=n.path("date").asText(),comment=n.path("comment").asText();
   boolean day=false;try{var d=LocalDate.parse(date);day=date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") && d.getYear()>=1900 && !d.isAfter(LocalDate.now(clock.withZone(ZoneId.of("Europe/Moscow"))));}catch(RuntimeException ignored){}
   if(!id.matches("[A-Za-z0-9_-]{16,80}") || op.isBlank() || op.length()>160 || op.chars().anyMatch(Character::isISOControl) || !version.matches("[0-9a-f]{64}") || !day || !n.path("kopecks").isIntegralNumber() || !n.path("kopecks").canConvertToLong() || n.path("kopecks").asLong()<=0 || n.path("kopecks").asLong()>1_000_000_000L || !n.path("comment").isTextual() || comment.length()>500 || comment.chars().anyMatch(c->Character.isISOControl(c) && c!='\n')) throw new AppService.Failure(400,"invalid_edit");

@@ -180,6 +180,7 @@ public final class AppService {
     }
 
     public ObjectNode edit(String token,String budget,JsonNode input)throws Exception {
+        if("append".equals(input.path("action").asText())){var claims=authorize(token,budget);require(MAIN.equals(budget)&&claims.path("canManage").asBoolean()&&personalEditor!=null,403,"management_not_approved");return personalEditor.edit(claims.path("actor").asLong(),EditCommand.validate(input,clock));}
         var claims=authorize(token,budget);require(!"workspace".equals(input.path("action").asText()),403,"management_not_approved");var clean=EditCommand.validate(input,clock);
         if(MAIN.equals(budget)) {
             require(claims.path("canEdit").asBoolean() && personalEditor!=null,403,"editing_not_approved");

@@ -51,6 +51,16 @@ public final class AppEditTransactionTest {
    var repaired=j.readTree(objects.get("/test-bucket/read-v1/main.json"));check(repaired.path("financialVersion").asText().equals(FinanceSnapshots.version(actual)));check(commits.get()==savedCount);
    var opened=j.readTree(processor.workspaceVerified(nextCommand.deepCopy().put("requestId","workspace-after-sync").put("expectedVersion",repaired.path("financialVersion").asText()).put("dialogRevision",-1).put("text","/start"),target,e->"unused"));
    var expense=j.readTree(processor.workspaceVerified(nextCommand.deepCopy().put("requestId","workspace-open-expense").put("expectedVersion",opened.path("snapshot").path("financialVersion").asText()).put("dialogRevision",opened.path("dialog").path("revision").asLong()).put("text","/expense"),target,e->"unused"));check(!expense.path("dialog").path("text").asText().isBlank());
+   var append=j.createObjectNode().put("action","append").put("actor",42).put("requestId","offline-expense-001").put("expectedVersion","0".repeat(64)).put("date","2026-12-03").put("kopecks",123).put("comment","offline test").put("kind","expense").put("category","Еда").put("section","Прочее");
+   var added=j.readTree(processor.editVerified(append,target));check(added.path("balance").asLong()==96877);
+   var replayed=j.readTree(processor.editVerified(append,target));check(replayed.path("balance").asLong()==96877);
+   // Evict the transient receipt: the permanent ledger ID still prevents a duplicate.
+   var withoutReceipt=(ObjectNode)j.readTree(objects.get("/test-bucket/state.json"));((ObjectNode)withoutReceipt.path("replies")).remove("app-edit:offline-expense-001");objects.put("/test-bucket/state.json",j.writeValueAsBytes(withoutReceipt));
+   check(j.readTree(processor.editVerified(append,target)).path("balance").asLong()==96877);
+   var reset=(ObjectNode)j.readTree(objects.get("/test-bucket/state.json"));var rolledBack=(ObjectNode)j.readTree(Base64.getDecoder().decode(reset.path("stateBase64").asText()));
+   ((ArrayNode)rolledBack.path("entries")).remove(rolledBack.path("entries").size()-1);reset.put("stateBase64",Base64.getEncoder().encodeToString(j.writeValueAsBytes(rolledBack)));((ObjectNode)reset.path("replies")).remove("app-edit:offline-expense-001");objects.put("/test-bucket/state.json",j.writeValueAsBytes(reset));
+   check(j.readTree(processor.editVerified(append,target)).path("balance").asLong()==97000);
+   try{processor.editVerified(append.deepCopy().put("requestId","offline-expense-002").put("section","Удалённый раздел"),target);throw new AssertionError();}catch(IllegalArgumentException expected){}
    check(Arrays.equals(base,objects.get("/test-bucket/base.json")));
    System.out.println("App edit transaction: synthetic source, CAS retry, lost commit response, deduplication, conflict, private projection, recovery and shared drafts preserved");
   } finally {server.stop(0);}
