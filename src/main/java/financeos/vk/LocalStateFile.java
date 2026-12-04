@@ -147,6 +147,7 @@ public final class LocalStateFile {
 
     public void save(BotLocalState state) throws IOException {
         ObjectNode root = mapper.createObjectNode();
+        if(Files.exists(path) && Files.size(path)>0) {var previous=mapper.readTree(Files.readAllBytes(path));if(previous!=null && previous.path("vkUserId").asLong()==vkUserId && baseFingerprint.equals(previous.path("baseFingerprint").asText()) && previous.path("appSessions").isObject())root.set("appSessions",previous.path("appSessions").deepCopy());}
         root.put("version", 13);
         root.set("categorySections", mapper.valueToTree(state.categorySections()));
         writePlanEdits(root, state.planEdits());

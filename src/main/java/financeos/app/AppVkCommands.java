@@ -9,12 +9,15 @@ import java.time.*;
 /** Opt-in test commands; normal bot operations are never redirected here. */
 public final class AppVkCommands {
     public static boolean matches(String text) {
-        return text!=null && (text.startsWith("/app_link_edit ") || text.startsWith("/app_link_main ") || text.startsWith("/app_link ") || text.equals("/app_test") || text.startsWith("/app_test_expense "));
+        return text!=null && (text.startsWith("/app_link_full ") || text.startsWith("/app_link_edit ") || text.startsWith("/app_link_main ") || text.startsWith("/app_link ") || text.equals("/app_test") || text.startsWith("/app_test_expense "));
     }
     public static BotReply handle(AppService service,VkEvent event) throws Exception {
         String text=event.text(),answer;
         try {
-            if(text.startsWith("/app_link_edit ")) {
+            if(text.startsWith("/app_link_full ")) {
+                service.confirm(text.substring(15).strip(),event.userId(),event.peerId(),AppService.MAIN,true,true);
+                answer="✅ Полное управление бюджетом в приложении разрешено: операции, планы, разделы, долги, цели и регулярные платежи.\nИзменения общие с VK. Вернитесь в приложение и нажмите «Проверить подключение».";
+            } else if(text.startsWith("/app_link_edit ")) {
                 service.confirm(text.substring(15).strip(),event.userId(),event.peerId(),AppService.MAIN,true);
                 answer="✅ Редактирование операций в приложении разрешено. Можно менять дату, сумму и комментарий. Баланс и связанные остатки пересчитываются.\nВернитесь в приложение и нажмите «Проверить подключение».";
             } else if(text.startsWith("/app_link_main ")) {

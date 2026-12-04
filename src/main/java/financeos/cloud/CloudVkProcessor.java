@@ -309,10 +309,34 @@ public final class CloudVkProcessor implements Function<CloudVkProcessor.Trigger
         try {
             if(!"true".equals(System.getenv("FINANCEOS_APP_EDIT_ENABLED")))throw new financeos.app.AppService.Failure(403,"editing_unavailable");
             var input=financeos.app.EditCommand.verify(Base64.getDecoder().decode(required("FINANCEOS_APP_SIGNING_KEY")),signed,Clock.systemUTC(),allowedUsers);
+            if("workspace".equals(input.path("action").asText()))return workspaceVerified(input,new ObjectStorageStateStore(http,storageEndpoint,required("FINANCEOS_APP_PERSONAL_BUCKET"),"read-v1/main.json",iamToken));
             return editVerified(input,new ObjectStorageStateStore(http,storageEndpoint,required("FINANCEOS_APP_PERSONAL_BUCKET"),"read-v1/main.json",iamToken));
         } catch(financeos.app.AppService.Failure failure){return "{\"error\":\""+failure.code+"\",\"status\":"+failure.status+"}";}
         catch(IllegalArgumentException invalid){return "{\"error\":\"invalid_edit\",\"status\":400}";}
         catch(Exception unavailable){if(unavailable instanceof InterruptedException)Thread.currentThread().interrupt();System.err.println("App edit result pending type="+unavailable.getClass().getSimpleName());return "{\"error\":\"edit_result_pending\",\"status\":503}";}
+    }
+
+    String workspaceVerified(com.fasterxml.jackson.databind.JsonNode input,ObjectStorageStateStore target)throws Exception {
+        return workspaceVerified(input,target,event->{String folder=System.getenv("FINANCEOS_OCR_FOLDER_ID");if(folder==null)throw new IOException("OCR is not configured");return new financeos.vk.YandexReceiptReader(http,URI.create("https://ai.api.cloud.yandex.net/ocr/v1/recognizeText"),()->"Bearer "+iamToken.get(),folder).recognize(Base64.getDecoder().decode(input.path("photo").asText()));});
+    }
+    String workspaceVerified(com.fasterxml.jackson.databind.JsonNode input,ObjectStorageStateStore target,financeos.vk.ReceiptReader reader)throws Exception {
+        String request="app-workspace:"+input.path("requestId").asText(),digest=FinanceSnapshots.hash(mapper.writeValueAsBytes(input));
+        for(int n=0;n<6;n++) {
+            var current=store(stateKey).load().orElseThrow();var envelope=mapper.readValue(current.bytes(),Envelope.class);byte[] previous=Base64.getDecoder().decode(envelope.stateBase64());
+            var old=envelope.replies().get(request);
+            if(old!=null){var result=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.readTree(old.text());if(!digest.equals(result.path("digest").asText()))throw new financeos.app.AppService.Failure(409,"request_id_reused");PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);var out=mapper.createObjectNode();out.set("dialog",result.path("dialog"));out.set("snapshot",mapper.readTree(target.load().orElseThrow().bytes()));return mapper.writeValueAsString(out);}
+            if(!FinanceSnapshots.version(previous).equals(input.path("expectedVersion").asText()))throw new financeos.app.AppService.Failure(409,"revision_conflict");
+            var result=AppWorkspace.run(store(backupKey).load().orElseThrow().bytes(),previous,ownerId,chatPeerId,groupId,allowedUsers,Clock.system(ZoneId.of("Europe/Moscow")),input,reader);
+            boolean changed=FinanceSnapshots.changed(envelope.stateBase64(),result.state());
+            if(changed){var recovery=store(FinanceSnapshots.eventKey(previous,java.time.Instant.now()));if(!recovery.save(null,FinanceSnapshots.encode(previous,java.time.Instant.now())))FinanceSnapshots.validate(recovery.load().orElseThrow().bytes());}
+            var replies=new LinkedHashMap<>(envelope.replies());var receipt=mapper.createObjectNode().put("digest",digest);receipt.set("dialog",result.dialog());replies.put(request,new SavedReply(mapper.writeValueAsString(receipt),Screen.MAIN,null,null,null,true).withFinancialChange(changed));
+            var nativeKeys=replies.keySet().stream().filter(k->k.startsWith("app-workspace:")).toList();for(int i=0;i<nativeKeys.size()-5;i++)replies.remove(nativeKeys.get(i));
+            byte[] updated=mapper.writeValueAsBytes(new Envelope(1,Base64.getEncoder().encodeToString(result.state()),replies,envelope.notified(),envelope.morningDate(),envelope.lastConversationMessageId()));
+            if(!store(stateKey).save(current.etag(),updated))continue;
+            if(changed || target.load().isEmpty())PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);
+            var out=mapper.createObjectNode();out.set("dialog",result.dialog());out.set("snapshot",mapper.readTree(target.load().orElseThrow().bytes()));return mapper.writeValueAsString(out);
+        }
+        throw new financeos.app.AppService.Failure(409,"concurrent_change");
     }
 
     String editVerified(com.fasterxml.jackson.databind.JsonNode input,ObjectStorageStateStore target)throws Exception {
@@ -349,7 +373,7 @@ public final class CloudVkProcessor implements Function<CloudVkProcessor.Trigger
     private Result calculate(byte[] backup, String previousState, VkEvent event) throws Exception {
         if(!financeos.vk.ChatAccess.eventAllowed(event.userId(),event.peerId(),ownerId,chatPeerId,allowedUsers)||!financeos.vk.ChatAccess.afterActivation(event,ownerId,financeos.vk.ChatAccess.memberStart()))return new Result(Base64.getDecoder().decode(previousState),null);
         if(financeos.app.AppConfiguration.enabled() && financeos.app.AppVkCommands.matches(event.text())) {
-            if(event.text().startsWith("/app_link_main ") || event.text().startsWith("/app_link_edit "))publishPersonal();
+            if(event.text().startsWith("/app_link_main ") || event.text().startsWith("/app_link_edit ") || event.text().startsWith("/app_link_full "))publishPersonal();
             return new Result(Base64.getDecoder().decode(previousState),financeos.app.AppVkCommands.handle(financeos.app.AppConfiguration.service(),event));
         }
         Path directory = Files.createTempDirectory("financeos-cloud-");

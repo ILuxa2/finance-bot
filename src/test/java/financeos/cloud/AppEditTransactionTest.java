@@ -35,6 +35,13 @@ public final class AppEditTransactionTest {
    var second=edit.deepCopy().put("requestId","edit-cloud-request03").put("expectedVersion",result.path("financialVersion").asText()).put("kopecks",3000);lose.set(true);
    try{processor.editVerified(second,target);throw new AssertionError();}catch(java.io.IOException expected){}
    check(commits.get()==2);check(j.readTree(processor.editVerified(second,target)).path("balance").asLong()==97000);check(commits.get()==2);
+   var currentState=Base64.getDecoder().decode(j.readTree(objects.get("/test-bucket/state.json")).path("stateBase64").asText());
+   var command=j.createObjectNode().put("action","workspace").put("actor",42).put("device","a".repeat(64)).put("requestId","workspace-cloud-0001").put("expectedVersion",FinanceSnapshots.version(currentState)).put("dialogRevision",-1).put("text","/start");
+   var workspace=j.readTree(processor.workspaceVerified(command,target,e->"ИТОГ 660.00"));check(workspace.path("snapshot").path("balance").asLong()==97000);check(commits.get()==3);
+   check(j.readTree(processor.workspaceVerified(command,target,e->"unused")).path("dialog").equals(workspace.path("dialog")));check(commits.get()==3);
+   var nextCommand=command.deepCopy().put("expectedVersion",workspace.path("snapshot").path("financialVersion").asText()).put("requestId","workspace-cloud-0002").put("dialogRevision",workspace.path("dialog").path("revision").asLong()).put("text","/expense");lose.set(true);
+   try{processor.workspaceVerified(nextCommand,target,e->"unused");throw new AssertionError();}catch(java.io.IOException expected){}
+   check(commits.get()==4);check(j.readTree(processor.workspaceVerified(nextCommand,target,e->"unused")).path("dialog").path("revision").asLong()==2);check(commits.get()==4);
    check(Arrays.equals(base,objects.get("/test-bucket/base.json")));
    System.out.println("App edit transaction: synthetic source, CAS retry, lost commit response, deduplication, conflict, private projection, recovery and shared drafts preserved");
   } finally {server.stop(0);}

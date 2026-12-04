@@ -38,7 +38,7 @@ def payloads(meta,content,version,commit,cfg):
     if "FINANCEOS_VK_MEMBER_IDS" in environment:api_environment["FINANCEOS_VK_MEMBER_IDS"]=environment["FINANCEOS_VK_MEMBER_IDS"]
     api_environment.update(app_env)
     api={"functionId":cfg["functionId"],"runtime":"java21","entrypoint":"financeos.app.CloudAppApi",
-         "resources":{"memory":"536870912"},"executionTimeout":"30s","concurrency":"1",
+         "resources":{"memory":"536870912"},"executionTimeout":"90s","concurrency":"1",
          "serviceAccountId":cfg["runtimeServiceAccountId"],"environment":api_environment,"secrets":[secret],
          "content":content,"description":f"FinanceOS app test API v{version}; git {commit}"}
     return api,processor
