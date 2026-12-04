@@ -2009,6 +2009,17 @@ public final class LocalBotEngine {
         } catch (IllegalArgumentException invalid) { return answer("Удаление не выполнено. " + invalid.getMessage()); }
     }
 
+    /** Additive offline command: validate the current catalog, never overwrite a plan or stale balance. */
+    public synchronized void appAdd(String requestId,String kind,String category,String section,String date,BigDecimal amount,String comment) {
+        boolean income=kind.equals("income");String name=categorySections.canonical(category);String id="native-"+requestId;
+        for(var item:combined().transactions())if(item.entry().id().equals(id)){var e=item.entry();if(e.date().toString().equals(date)&&e.amount().compareTo(amount)==0&&e.category().equals(name)&&e.description().equals(comment)&&(e.kind()==EntryKind.INCOME)==income)return;throw new IllegalArgumentException("Request ID reused");}
+        if(!Set.of("expense","income").contains(kind)||amount.signum()<=0||categories().stream().noneMatch(c->categoryKey(c).equals(categoryKey(name)))||categorySections.hidden(name)||incomeSource(name)!=income||debtCategory(name))throw new IllegalArgumentException("Категория изменилась. Выберите актуальную категорию.");
+        var day=java.time.LocalDate.parse(date);if(day.isAfter(now().toLocalDate())||!sectionOf(name,YearMonth.from(day)).equals(section))throw new IllegalArgumentException("Раздел категории изменился.");
+        undo.remember(snapshot());var at=now();
+        localEntries.add(new LegacyUserData.TimedEntry(at,new LedgerEntry(id,day,income?EntryKind.INCOME:EntryKind.EXPENSE,amount,name,comment,false)));
+        appSnapshot();
+    }
+
     /** Atomic in-memory edit. The cloud caller persists once using compare-and-swap. */
     public synchronized void appEdit(String id,String date,String amount,String comment) {
         if(deletedIds.contains(id))throw new IllegalArgumentException("Операция удалена.");
@@ -2037,6 +2048,9 @@ public final class LocalBotEngine {
                     .put("spent",line.spent().movePointRight(2).longValueExact())
                     .put("remaining",line.remaining().movePointRight(2).longValueExact());
         }
+        var catalog=out.putArray("catalog");
+        var receipts=out.putArray("nativeReceipts");for(var item:data.transactions())if(item.entry().id().startsWith("native-"))receipts.add(item.entry().id());
+        for(var name:categories())if(!debtCategory(name))catalog.addObject().put("name",name).put("section",sectionOf(name,month)).put("income",incomeSource(name));
         var operations=out.putArray("operations");
         var first=month.minusMonths(2).atDay(1);
         out.put("historyFrom",first.toString());
