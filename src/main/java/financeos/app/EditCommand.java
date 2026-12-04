@@ -11,6 +11,12 @@ public final class EditCommand {
  private static final ObjectMapper J=new ObjectMapper();
  public static ObjectNode validate(JsonNode n,Clock clock)throws AppService.Failure {
   if("workspace".equals(n.path("action").asText()))return WorkspaceCommand.validate(n,clock);
+  if("transaction".equals(n.path("action").asText())){
+   String id=n.path("requestId").asText(),version=n.path("expectedVersion").asText();
+   if(!id.matches("[A-Za-z0-9_-]{16,80}")||!version.matches("[a-f0-9]{64}")||!n.path("commands").isArray()||n.path("commands").isEmpty()||n.path("commands").size()>16)throw new AppService.Failure(400,"invalid_transaction");
+   var out=J.createObjectNode().put("action","transaction").put("requestId",id).put("expectedVersion",version);var commands=out.putArray("commands");
+   for(var c:n.path("commands")){if(!c.isTextual()||c.asText().isBlank()||c.asText().length()>15000||c.asText().chars().anyMatch(x->Character.isISOControl(x)&&x!='\n'))throw new AppService.Failure(400,"invalid_transaction");commands.add(c.asText());}return out;
+  }
   if("append".equals(n.path("action").asText())){
    var copy=((ObjectNode)n).deepCopy();copy.put("operationId","new-operation");copy.remove("action");var out=validate(copy,clock);
    String category=n.path("category").asText(),section=n.path("section").asText(),kind=n.path("kind").asText();

@@ -62,6 +62,11 @@ public final class AppEditTransactionTest {
    check(j.readTree(processor.editVerified(append,target)).path("balance").asLong()==97000);
    try{processor.editVerified(append.deepCopy().put("requestId","offline-expense-002").put("section","Удалённый раздел"),target);throw new AssertionError();}catch(IllegalArgumentException expected){}
    check(Arrays.equals(base,objects.get("/test-bucket/base.json")));
+   var formState=Base64.getDecoder().decode(j.readTree(objects.get("/test-bucket/state.json")).path("stateBase64").asText());
+   var form=j.createObjectNode().put("action","transaction").put("actor",42).put("requestId","cached-form-00001").put("expectedVersion",FinanceSnapshots.version(formState));form.putArray("commands").add("/set_limit").add("100");
+   var formResult=j.readTree(processor.editVerified(form,target));check(formResult.path("balance").asLong()==97000);check(formResult.path("cachedViews").has("/debt_list"));int count=commits.get();processor.editVerified(form,target);check(commits.get()==count);
+   var stable=objects.get("/test-bucket/state.json");var failed=form.deepCopy().put("requestId","cached-form-00002").put("expectedVersion",formResult.path("financialVersion").asText());failed.putArray("commands").add("/set_limit").add("200").add("/transfer").add("1, invalid batch");
+   try{processor.editVerified(failed,target);throw new AssertionError();}catch(IllegalArgumentException expected){}check(Arrays.equals(stable,objects.get("/test-bucket/state.json")));
    System.out.println("App edit transaction: synthetic source, CAS retry, lost commit response, deduplication, conflict, private projection, recovery and shared drafts preserved");
   } finally {server.stop(0);}
  }

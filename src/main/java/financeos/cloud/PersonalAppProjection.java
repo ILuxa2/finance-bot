@@ -37,12 +37,13 @@ public final class PersonalAppProjection {
             var file=new LocalStateFile(local,owner,data);var engine=new LocalBotEngine(owner,Set.of(owner,peer),data,clock,members);
             engine.restoreState(file.load().orElseThrow());
             if("append".equals(input.path("action").asText()))engine.appAdd(input.path("requestId").asText(),input.path("kind").asText(),input.path("category").asText(),input.path("section").asText(),input.path("date").asText(),java.math.BigDecimal.valueOf(input.path("kopecks").asLong(),2),input.path("comment").asText());
+            else if("transaction".equals(input.path("action").asText()))engine.appTransaction(input.path("commands"));
             else engine.appEdit(input.path("operationId").asText(),input.path("date").asText(),java.math.BigDecimal.valueOf(input.path("kopecks").asLong(),2).toPlainString(),input.path("comment").asText());
             file.save(engine.exportState());var saved=(ObjectNode)JSON.readTree(Files.readAllBytes(local));var original=(ObjectNode)JSON.readTree(state);
             // Preserve each participant's navigation and pending drafts, and all unknown metadata.
             var finance=FinanceSnapshots.project(Files.readAllBytes(local));finance.fields().forEachRemaining(e->original.set(e.getKey(),e.getValue()));
             original.set("undoHistory",saved.path("undoHistory"));
-            if("append".equals(input.path("action").asText())){var authors=original.withObject("/operationAuthors");var prior=new HashSet<String>();for(var e:JSON.readTree(state).path("entries"))prior.add(e.path("id").asText());for(var e:saved.path("entries"))if(!prior.contains(e.path("id").asText()))authors.put(e.path("id").asText(),input.path("actor").asLong());}
+            if(Set.of("append","transaction").contains(input.path("action").asText())){var authors=original.withObject("/operationAuthors");var prior=new HashSet<String>();for(var e:JSON.readTree(state).path("entries"))prior.add(e.path("id").asText());for(var e:saved.path("entries"))if(!prior.contains(e.path("id").asText()))authors.put(e.path("id").asText(),input.path("actor").asLong());}
             return JSON.writeValueAsBytes(original);
         } finally {Files.deleteIfExists(local);Files.deleteIfExists(base);Files.deleteIfExists(dir);}
     }

@@ -17,6 +17,8 @@ try {
     }
     $jars = @(Get-ChildItem -Path (Join-Path $root '.m2\com\fasterxml\jackson') -Filter '*.jar' -Recurse | ForEach-Object FullName)
     $classpath = (@((Join-Path $root 'target\test-classes'), (Join-Path $root 'target\classes')) + $jars) -join ';'
+    & $java -cp $classpath financeos.vk.NativeCacheActionsTest
+    if ($LASTEXITCODE -ne 0) { throw "Native cached form checks failed" }
     & $java -cp $classpath financeos.cloud.AppWorkspaceTest
     if ($LASTEXITCODE -ne 0) { throw 'Workspace checks failed' }
     & $java -cp $classpath financeos.app.WorkspaceGrantTest
