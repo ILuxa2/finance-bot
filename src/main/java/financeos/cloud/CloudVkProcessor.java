@@ -325,7 +325,7 @@ public final class CloudVkProcessor implements Function<CloudVkProcessor.Trigger
             var current=store(stateKey).load().orElseThrow();var envelope=mapper.readValue(current.bytes(),Envelope.class);byte[] previous=Base64.getDecoder().decode(envelope.stateBase64());
             var old=envelope.replies().get(request);
             if(old!=null){var result=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.readTree(old.text());if(!digest.equals(result.path("digest").asText()))throw new financeos.app.AppService.Failure(409,"request_id_reused");PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);var out=mapper.createObjectNode();out.set("dialog",result.path("dialog"));out.set("snapshot",mapper.readTree(target.load().orElseThrow().bytes()));return mapper.writeValueAsString(out);}
-            if(!FinanceSnapshots.version(previous).equals(input.path("expectedVersion").asText()))throw new financeos.app.AppService.Failure(409,"revision_conflict");
+            if(!FinanceSnapshots.matchesVersion(previous,input.path("expectedVersion").asText())){PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);throw new financeos.app.AppService.Failure(409,"revision_conflict");}
             var result=AppWorkspace.run(store(backupKey).load().orElseThrow().bytes(),previous,ownerId,chatPeerId,groupId,allowedUsers,Clock.system(ZoneId.of("Europe/Moscow")),input,reader);
             boolean changed=FinanceSnapshots.changed(envelope.stateBase64(),result.state());
             if(changed){var recovery=store(FinanceSnapshots.eventKey(previous,java.time.Instant.now()));if(!recovery.save(null,FinanceSnapshots.encode(previous,java.time.Instant.now())))FinanceSnapshots.validate(recovery.load().orElseThrow().bytes());}
@@ -333,7 +333,8 @@ public final class CloudVkProcessor implements Function<CloudVkProcessor.Trigger
             var nativeKeys=replies.keySet().stream().filter(k->k.startsWith("app-workspace:")).toList();for(int i=0;i<nativeKeys.size()-5;i++)replies.remove(nativeKeys.get(i));
             byte[] updated=mapper.writeValueAsBytes(new Envelope(1,Base64.getEncoder().encodeToString(result.state()),replies,envelope.notified(),envelope.morningDate(),envelope.lastConversationMessageId()));
             if(!store(stateKey).save(current.etag(),updated))continue;
-            if(changed || target.load().isEmpty())PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);
+            var projection=target.load();
+            if(changed || projection.isEmpty() || !FinanceSnapshots.version(result.state()).equals(mapper.readTree(projection.get().bytes()).path("financialVersion").asText()))PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);
             var out=mapper.createObjectNode();out.set("dialog",result.dialog());out.set("snapshot",mapper.readTree(target.load().orElseThrow().bytes()));return mapper.writeValueAsString(out);
         }
         throw new financeos.app.AppService.Failure(409,"concurrent_change");
@@ -348,7 +349,7 @@ public final class CloudVkProcessor implements Function<CloudVkProcessor.Trigger
                     if(!digest.equals(saved.text()))throw new financeos.app.AppService.Failure(409,"request_id_reused");
                     PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);return new String(target.load().orElseThrow().bytes(),java.nio.charset.StandardCharsets.UTF_8);
                 }
-                if(!FinanceSnapshots.version(previous).equals(input.path("expectedVersion").asText()))throw new financeos.app.AppService.Failure(409,"revision_conflict");
+                if(!FinanceSnapshots.matchesVersion(previous,input.path("expectedVersion").asText())){PersonalAppProjection.publish(store(stateKey),store(backupKey),target,ownerId,chatPeerId,allowedUsers);throw new financeos.app.AppService.Failure(409,"revision_conflict");}
                 byte[] backup=store(backupKey).load().orElseThrow().bytes();byte[] next=PersonalAppProjection.edit(backup,previous,ownerId,chatPeerId,allowedUsers,Clock.system(ZoneId.of("Europe/Moscow")),input);
                 var recovery=store(FinanceSnapshots.eventKey(previous,java.time.Instant.now()));
                 if(!recovery.save(null,FinanceSnapshots.encode(previous,java.time.Instant.now())))FinanceSnapshots.validate(recovery.load().orElseThrow().bytes());

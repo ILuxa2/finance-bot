@@ -42,6 +42,15 @@ public final class AppEditTransactionTest {
    var nextCommand=command.deepCopy().put("expectedVersion",workspace.path("snapshot").path("financialVersion").asText()).put("requestId","workspace-cloud-0002").put("dialogRevision",workspace.path("dialog").path("revision").asLong()).put("text","/expense");lose.set(true);
    try{processor.workspaceVerified(nextCommand,target,e->"unused");throw new AssertionError();}catch(java.io.IOException expected){}
    check(commits.get()==4);check(j.readTree(processor.workspaceVerified(nextCommand,target,e->"unused")).path("dialog").path("revision").asLong()==2);check(commits.get()==4);
+   // A stale read model must be repaired even though the rejected action changes no finances.
+   var staleView=(ObjectNode)j.readTree(objects.get("/test-bucket/read-v1/main.json"));staleView.put("financialVersion","0".repeat(64));objects.put("/test-bucket/read-v1/main.json",j.writeValueAsBytes(staleView));
+   var staleCommand=nextCommand.deepCopy().put("requestId","workspace-stale-view").put("expectedVersion","0".repeat(64));
+   int savedCount=commits.get();
+   try{processor.workspaceVerified(staleCommand,target,e->"unused");throw new AssertionError();}catch(financeos.app.AppService.Failure expected){check(expected.code.equals("revision_conflict"));}
+   var actual=Base64.getDecoder().decode(j.readTree(objects.get("/test-bucket/state.json")).path("stateBase64").asText());
+   var repaired=j.readTree(objects.get("/test-bucket/read-v1/main.json"));check(repaired.path("financialVersion").asText().equals(FinanceSnapshots.version(actual)));check(commits.get()==savedCount);
+   var opened=j.readTree(processor.workspaceVerified(nextCommand.deepCopy().put("requestId","workspace-after-sync").put("expectedVersion",repaired.path("financialVersion").asText()).put("dialogRevision",-1).put("text","/start"),target,e->"unused"));
+   var expense=j.readTree(processor.workspaceVerified(nextCommand.deepCopy().put("requestId","workspace-open-expense").put("expectedVersion",opened.path("snapshot").path("financialVersion").asText()).put("dialogRevision",opened.path("dialog").path("revision").asLong()).put("text","/expense"),target,e->"unused"));check(!expense.path("dialog").path("text").asText().isBlank());
    check(Arrays.equals(base,objects.get("/test-bucket/base.json")));
    System.out.println("App edit transaction: synthetic source, CAS retry, lost commit response, deduplication, conflict, private projection, recovery and shared drafts preserved");
   } finally {server.stop(0);}

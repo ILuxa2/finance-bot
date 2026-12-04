@@ -7,7 +7,9 @@ public final class AppWorkspaceTest {
  static void check(boolean yes){if(!yes)throw new AssertionError();}
  static ObjectNode send(String device,String text)throws Exception {
   var input=J.createObjectNode().put("action","workspace").put("requestId","workspace-request-"+(++seq)).put("actor",42).put("device",device).put("expectedVersion",FinanceSnapshots.version(state)).put("dialogRevision",text.equals("/start")?-1:revisions.getOrDefault(device,0L)).put("text",text);
-  var result=AppWorkspace.run(backup,state,42,2000000001L,99,Set.of(42L),CLOCK,input,e->"ИТОГ 660.00");state=result.state();revisions.put(device,result.dialog().path("revision").asLong());return result.dialog();
+  var result=AppWorkspace.run(backup,state,42,2000000001L,99,Set.of(42L),CLOCK,input,e->"ИТОГ 660.00");
+  if(FinanceSnapshots.project(state).equals(FinanceSnapshots.project(result.state())) && !FinanceSnapshots.version(state).equals(FinanceSnapshots.version(result.state())))throw new AssertionError("UI changed financial hash: "+text);
+  state=result.state();revisions.put(device,result.dialog().path("revision").asLong());return result.dialog();
  }
  static String button(JsonNode dialog,String contains){for(var b:dialog.path("buttons"))if(b.path("label").asText().toLowerCase().contains(contains.toLowerCase()))return b.path("command").asText();throw new AssertionError("Missing button "+contains+" in "+dialog.path("text"));}
  static long balance()throws Exception{return PersonalAppProjection.render(backup,state,42,2000000001L,Set.of(42L),CLOCK).path("balance").asLong();}
