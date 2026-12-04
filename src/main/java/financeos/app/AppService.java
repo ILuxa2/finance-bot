@@ -56,7 +56,9 @@ public final class AppService {
     /** Invoked only after authenticated VK identity + chat membership validation. */
     public void confirm(String code, long actor, long chat) throws Exception { confirm(code,actor,chat,BUDGET); }
     public void confirm(String code, long actor, long chat,String budget) throws Exception {confirm(code,actor,chat,budget,false);}
-    public void confirm(String code,long actor,long chat,String budget,boolean editing) throws Exception {
+    public void confirm(String code,long actor,long chat,String budget,boolean editing) throws Exception {confirm(code,actor,chat,budget,editing,false);}
+    public void confirm(String code,long actor,long chat,String budget,boolean editing,boolean managing) throws Exception {
+        require(!managing || editing,403,"management_unavailable");
         require(!editing || (MAIN.equals(budget) && personalEditor!=null),403,"editing_unavailable");
         require(known(budget),403,"budget_forbidden");
         require(members.contains(actor) && chat==peer,403,"member_required");
@@ -69,12 +71,12 @@ public final class AppService {
             if(old.isPresent()) {
                 var existing=object(old.get().bytes());
                 require(existing.path("actor").asLong()==actor && existing.path("issued").asLong()==issued
-                        && editing==existing.path("canEdit").asBoolean() && budget.equals(existing.path("budgetId").asText()) && !existing.path("revoked").asBoolean() && existing.path("expires").asLong()>now(),
+                        && managing==existing.path("canManage").asBoolean() && editing==existing.path("canEdit").asBoolean() && budget.equals(existing.path("budgetId").asText()) && !existing.path("revoked").asBoolean() && existing.path("expires").asLong()>now(),
                         409,"link_already_used");
                 return; // callback retries never extend the grant lifetime
             }
             var grant=JSON.createObjectNode().put("actor",actor).put("issued",issued)
-                    .put("expires",now()+7*86400).put("budgetId",budget).put("canEdit",editing).put("revoked",false);
+                    .put("expires",now()+7*86400).put("budgetId",budget).put("canEdit",editing).put("canManage",managing).put("revoked",false);
             if(store.save(key,null,JSON.writeValueAsBytes(grant))) return;
         }
         throw new Failure(409,"concurrent_change");
@@ -88,10 +90,10 @@ public final class AppService {
         var grant=readGrant(id); String budget=grant.path("budgetId").asText();
         long expires=now()+900;
         var payload=JSON.createObjectNode().put("grant",id).put("actor",grant.path("actor").asLong())
-                .put("budgetId",budget).put("canEdit",grant.path("canEdit").asBoolean()).put("issued",now()).put("expires",expires);
+                .put("budgetId",budget).put("canEdit",grant.path("canEdit").asBoolean()).put("canManage",grant.path("canManage").asBoolean()).put("issued",now()).put("expires",expires);
         String encoded=B64.encodeToString(JSON.writeValueAsBytes(payload));
         return JSON.createObjectNode().put("accessToken",encoded+"."+signature(encoded))
-                .put("accountId","vk-"+grant.path("actor").asLong()).put("budgetId",budget).put("readOnly",MAIN.equals(budget) && !grant.path("canEdit").asBoolean()).put("canEdit",grant.path("canEdit").asBoolean())
+                .put("accountId","vk-"+grant.path("actor").asLong()).put("budgetId",budget).put("readOnly",MAIN.equals(budget) && !grant.path("canEdit").asBoolean()).put("canEdit",grant.path("canEdit").asBoolean()).put("canManage",grant.path("canManage").asBoolean())
                 .put("expiresAt",Instant.ofEpochSecond(expires).toString())
                 .put("deviceExpiresAt",Instant.ofEpochSecond(grant.path("expires").asLong()).toString());
     }
@@ -121,7 +123,7 @@ public final class AppService {
                 && known(claims.path("budgetId").asText()),401,"session_expired");
         require(budget==null || budget.equals(claims.path("budgetId").asText()),403,"budget_forbidden");
         var grant=readGrant(claims.path("grant").asText());
-        require(claims.path("actor").asLong()==grant.path("actor").asLong() && claims.path("canEdit").asBoolean()==grant.path("canEdit").asBoolean() && claims.path("budgetId").asText().equals(grant.path("budgetId").asText()),401,"session_invalid");
+        require(claims.path("actor").asLong()==grant.path("actor").asLong() && claims.path("canManage").asBoolean()==grant.path("canManage").asBoolean() && claims.path("canEdit").asBoolean()==grant.path("canEdit").asBoolean() && claims.path("budgetId").asText().equals(grant.path("budgetId").asText()),401,"session_invalid");
         return claims;
     }
     public void revoke(String token) throws Exception {
@@ -170,8 +172,15 @@ public final class AppService {
         }
         return result;
     }
+    public ObjectNode workspace(String token,String budget,JsonNode input)throws Exception {
+        var claims=authorize(token,budget);
+        require(MAIN.equals(budget) && claims.path("canManage").asBoolean() && personalEditor!=null,403,"management_not_approved");
+        var command=WorkspaceCommand.validate(input,clock);command.put("device",claims.path("grant").asText());
+        return personalEditor.edit(claims.path("actor").asLong(),command);
+    }
+
     public ObjectNode edit(String token,String budget,JsonNode input)throws Exception {
-        var claims=authorize(token,budget);var clean=EditCommand.validate(input,clock);
+        var claims=authorize(token,budget);require(!"workspace".equals(input.path("action").asText()),403,"management_not_approved");var clean=EditCommand.validate(input,clock);
         if(MAIN.equals(budget)) {
             require(claims.path("canEdit").asBoolean() && personalEditor!=null,403,"editing_not_approved");
             return personalEditor.edit(claims.path("actor").asLong(),clean);

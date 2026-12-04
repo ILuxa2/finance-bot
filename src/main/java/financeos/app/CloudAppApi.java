@@ -35,18 +35,19 @@ public final class CloudAppApi implements Function<CloudAppApi.Request,CloudAppA
             if(request.requestContext!=null && request.requestContext.get("identity") instanceof Map<?,?> identity)
                 source=String.valueOf(identity.get("sourceIp"));
             if(!rate(source)) return response(429,"try_later");
-            if(request.body==null || request.body.length()>12000) return response(413,"request_too_large");
+            if(request.body==null || request.body.length()>2800000) return response(413,"request_too_large");
             String contentType=header(request,"Content-Type");
             if(contentType==null || !contentType.toLowerCase(Locale.ROOT).startsWith("application/json"))
                 return response(415,"json_required");
             byte[] body=request.isBase64Encoded?Base64.getDecoder().decode(request.body):request.body.getBytes(StandardCharsets.UTF_8);
-            if(body.length>8192) return response(413,"request_too_large");
+            if(body.length>2100000) return response(413,"request_too_large");
             JsonNode input=JSON.readTree(body);
             if(input==null || !input.isObject()) return response(400,"invalid_request");
             String action=input.path("action").asText(),token=header(request,"X-FinanceOS-Session");
             Object result=switch(action) {
                 case "session" -> service.session(input.path("deviceProof").asText());
                 case "snapshot" -> service.snapshot(token,input.path("budgetId").asText());
+                case "workspace" -> service.workspace(token,input.path("budgetId").asText(),input.path("operation"));
                 case "edit" -> service.edit(token,input.path("budgetId").asText(),input.path("operation"));
                 case "write" -> service.write(token,input.path("budgetId").asText(),input.path("operation"));
                 case "logout" -> { service.revoke(token); yield Map.of("ok",true); }

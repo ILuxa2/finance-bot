@@ -10,6 +10,7 @@ import java.util.*;
 public final class EditCommand {
  private static final ObjectMapper J=new ObjectMapper();
  public static ObjectNode validate(JsonNode n,Clock clock)throws AppService.Failure {
+  if("workspace".equals(n.path("action").asText()))return WorkspaceCommand.validate(n,clock);
   String id=n.path("requestId").asText(),op=n.path("operationId").asText(),version=n.path("expectedVersion").asText(),date=n.path("date").asText(),comment=n.path("comment").asText();
   boolean day=false;try{var d=LocalDate.parse(date);day=date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") && d.getYear()>=1900 && !d.isAfter(LocalDate.now(clock.withZone(ZoneId.of("Europe/Moscow"))));}catch(RuntimeException ignored){}
   if(!id.matches("[A-Za-z0-9_-]{16,80}") || op.isBlank() || op.length()>160 || op.chars().anyMatch(Character::isISOControl) || !version.matches("[0-9a-f]{64}") || !day || !n.path("kopecks").isIntegralNumber() || !n.path("kopecks").canConvertToLong() || n.path("kopecks").asLong()<=0 || n.path("kopecks").asLong()>1_000_000_000L || !n.path("comment").isTextual() || comment.length()>500 || comment.chars().anyMatch(c->Character.isISOControl(c) && c!='\n')) throw new AppService.Failure(400,"invalid_edit");
@@ -23,7 +24,7 @@ public final class EditCommand {
  }
  public static ObjectNode verify(byte[] key,JsonNode signed,Clock clock,Set<Long> members)throws Exception {
   String payload=signed.path("payload").asText(),signature=signed.path("signature").asText();
-  if(payload.length()>8000 || !signature.matches("[A-Za-z0-9_-]{43}") || !MessageDigest.isEqual(mac(key,payload),Base64.getUrlDecoder().decode(signature)))throw new AppService.Failure(403,"private_edit_forbidden");
+  if(payload.length()>2200000 || !signature.matches("[A-Za-z0-9_-]{43}") || !MessageDigest.isEqual(mac(key,payload),Base64.getUrlDecoder().decode(signature)))throw new AppService.Failure(403,"private_edit_forbidden");
   var n=J.readTree(Base64.getUrlDecoder().decode(payload));long age=clock.instant().getEpochSecond()-n.path("issued").asLong();
   if(age < -30 || age>120 || !members.contains(n.path("actor").asLong()))throw new AppService.Failure(403,"private_edit_expired");
   var out=validate(n.path("edit"),clock);out.put("actor",n.path("actor").asLong());return out;

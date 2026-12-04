@@ -14,7 +14,7 @@ public final class CloudAppApiTest {
         var db=new AppServiceTest.Memory();var service=new AppService(db,new byte[32],Clock.systemUTC(),Set.of(123L),2000000001L);
         var api=new CloudAppApi(service);
         status(api.apply(null),405);status(api.apply(request("[]")),400);
-        status(api.apply(request("{")),400);status(api.apply(request(" ".repeat(12001))),413);
+        status(api.apply(request("{")),400);status(api.apply(request(" ".repeat(2800001))),413);
         var noType=request("{}");noType.headers=Map.of();status(api.apply(noType),415);
         status(api.apply(request("{\"action\":\"confirm\",\"actor\":123}")),404);
         status(api.apply(request("{\"action\":\"snapshot\",\"budgetId\":\"production\"}")),403);
