@@ -128,6 +128,7 @@ public final class MenuCatalog {
                     new MenuButton("🎯 Список целей", "/goal_list"),
                     new MenuButton("➕ Добавить цель", "/add_goal"),
                     new MenuButton("💰 Пополнить", "/fund_goal"),
+                    new MenuButton("💸 Снять", "/withdraw_goal"),
                     new MenuButton("✅ Закрыть", "/close_goal"))),
             Map.entry(Screen.CHARTS, List.of(
                     new MenuButton("💸 Расходы", "/chart_expenses"),

@@ -44,6 +44,8 @@ public final class LegacyDataMapper {
             EntryKind kind = switch (required(row, "type")) {
                 case "income" -> EntryKind.INCOME;
                 case "expense" -> EntryKind.EXPENSE;
+                case "goal_withdrawal" -> EntryKind.GOAL_WITHDRAWAL;
+                case "transfer" -> EntryKind.TRANSFER;
                 default -> throw new IllegalArgumentException("Unknown transaction type");
             };
             OffsetDateTime created = timestamp(row, "created_at");
