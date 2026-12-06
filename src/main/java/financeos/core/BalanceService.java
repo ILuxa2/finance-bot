@@ -10,7 +10,7 @@ public final class BalanceService {
         for (var timed : data.transactions()) {
             if (!timed.timestamp().isAfter(data.snapshotTime()) || timed.timestamp().isAfter(asOf)) continue;
             var entry = timed.entry();
-            if (entry.kind() == EntryKind.INCOME) balance = balance.add(entry.amount());
+            if (entry.kind() == EntryKind.INCOME || entry.kind() == EntryKind.GOAL_WITHDRAWAL) balance = balance.add(entry.amount());
             if (entry.kind() == EntryKind.EXPENSE) balance = balance.subtract(entry.amount());
         }
         return balance;

@@ -19,6 +19,13 @@ public record Goal(String name, BigDecimal target, BigDecimal current, BigDecima
         return new Goal(name, target, current.add(amount), monthlyTarget, active);
     }
 
+    public Goal withdraw(BigDecimal amount) {
+        if (amount == null || amount.signum() <= 0 || amount.compareTo(current) > 0) {
+            throw new IllegalArgumentException("Сумма снятия должна быть больше нуля и не превышать накопления цели.");
+        }
+        return new Goal(name, target, current.subtract(amount), monthlyTarget, active);
+    }
+
     public BigDecimal remaining() {
         return target.subtract(current).max(BigDecimal.ZERO);
     }

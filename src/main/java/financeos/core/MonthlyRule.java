@@ -16,7 +16,7 @@ public record MonthlyRule(String id, EntryKind kind, BigDecimal amount, int dayO
     }
 
     public MonthlyRule {
-        if (id == null || id.isBlank() || kind == EntryKind.TRANSFER || dayOfMonth < 1
+        if (id == null || id.isBlank() || (kind != EntryKind.INCOME && kind != EntryKind.EXPENSE) || dayOfMonth < 1
                 || dayOfMonth > 31 || amount == null || amount.signum() <= 0) {
             throw new IllegalArgumentException("Invalid monthly rule");
         }

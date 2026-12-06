@@ -95,11 +95,12 @@ public final class OperationEditor {
             var debt = debts.get(index);
             nextDebts.set(index, new Debt(debt.name(), debt.remaining().add(entry.amount()), debt.monthlyPayment(), debt.paymentDay(),
                     debt.active() || debt.remaining().signum() == 0));
-        } else if (link != null && link.type() == OperationLink.Type.GOAL_FUND) {
+        } else if (link != null && (link.type() == OperationLink.Type.GOAL_FUND || link.type() == OperationLink.Type.GOAL_WITHDRAWAL)) {
             int index = -1;
             for (int i = 0; i < goals.size(); i++) if (goals.get(i).name().equals(link.target())) index = i;
             if (index < 0) throw new IllegalArgumentException("Связанная цель не найдена. Удаление не выполнено.");
-            var goal = goals.get(index); var current = goal.current().subtract(entry.amount());
+            var goal = goals.get(index); var current = link.type() == OperationLink.Type.GOAL_WITHDRAWAL
+                    ? goal.current().add(entry.amount()) : goal.current().subtract(entry.amount());
             if (current.signum() < 0) throw new IllegalArgumentException("Сумма пополнения превышает накопления цели. Удаление не выполнено.");
             nextGoals.set(index, new Goal(goal.name(), goal.target(), current, goal.monthlyTarget(), goal.active()));
         }
@@ -110,7 +111,7 @@ public final class OperationEditor {
     private BigDecimal beforeSnapshot(LegacyUserData.TimedEntry entry, OffsetDateTime snapshot) {
         if (entry.timestamp().isAfter(snapshot)) return BigDecimal.ZERO;
         return switch (entry.entry().kind()) {
-            case INCOME -> entry.entry().amount();
+            case INCOME, GOAL_WITHDRAWAL -> entry.entry().amount();
             case EXPENSE -> entry.entry().amount().negate();
             case TRANSFER -> BigDecimal.ZERO;
         };
@@ -171,7 +172,8 @@ public final class OperationEditor {
                 for (int i = 0; i < goals.size(); i++) if (goals.get(i).name().equals(link.target())) index = i;
                 if (index < 0) throw new IllegalArgumentException("Связанная цель не найдена.");
                 Goal goal = goals.get(index);
-                BigDecimal current = goal.current().add(delta);
+                BigDecimal current = link.type() == OperationLink.Type.GOAL_WITHDRAWAL
+                        ? goal.current().subtract(delta) : goal.current().add(delta);
                 if (current.signum() < 0) throw new IllegalArgumentException("Исправление превышает текущую сумму цели.");
                 updatedGoals.set(index, new Goal(goal.name(), goal.target(), current, goal.monthlyTarget(), goal.active()));
             }

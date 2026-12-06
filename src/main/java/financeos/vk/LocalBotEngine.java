@@ -78,7 +78,7 @@ public final class LocalBotEngine {
 
     private enum Pending { NONE, INCOME_CATEGORY, EXPENSE_CATEGORY, INCOME_AMOUNT,
         SECTION_BUDGET_MONTH, SECTION_BUDGET_PICK, SECTION_BUDGET_AMOUNT, SECTION_BUDGET_CONFIRM, EXPENSE_AMOUNT, TRANSFER_AMOUNT, DELETE_OPERATION, PLAN, DELETE_PLAN_MONTH, DELETE_PLAN_SECTION, DELETE_PLAN_CONFIRM, RECURRING_AMOUNT, RECURRING_CONFIRM, SECTION_DELETE_TARGET, CATEGORY_MERGE_TARGET, DELETE_PLAN, ADD_DEBT, EDIT_DEBT, PAY_DEBT, CLOSE_DEBT,
-        ADD_GOAL, FUND_GOAL, CLOSE_GOAL, SET_LIMIT, HISTORY_DATE, HISTORY_PERIOD,
+        ADD_GOAL, FUND_GOAL, WITHDRAW_GOAL, WITHDRAW_GOAL_AMOUNT, WITHDRAW_GOAL_CONFIRM, CLOSE_GOAL, SET_LIMIT, HISTORY_DATE, HISTORY_PERIOD,
         REPORT_DATE, REPORT_PERIOD, SALARY_RULE, PAYMENT_RULE,
         CONFIRM_RULE, SKIP_RULE, DELETE_RULE, PAY_DEBT_AMOUNT, FUND_GOAL_AMOUNT, EDIT_DEBT_VALUES, PLAN_AMOUNT, PLAN_FACT_MONTH, EDIT_SELECT, HISTORY_EDIT_SELECT, EDIT_DATE, EDIT_AMOUNT, EDIT_COMMENT, EDIT_OPERATION_SECTION, EDIT_OPERATION_CATEGORY, EDIT_CONFIRM, PLAN_COPY_CONFIRM, PLAN_COPY_MONTH, PLAN_COPY_ITEM, PLAN_COPY_VALUES, CHAT_CLEAR_CONFIRM, CHAT_AUTO_CONFIRM, PLAN_EDIT_SELECT, PLAN_EDIT_NAME, PLAN_EDIT_AMOUNT, PLAN_EDIT_CONFIRM, INCOME_SECTION, EXPENSE_SECTION, SECTION_PICK, SECTION_CATEGORY_PICK, SECTION_NEW_NAME, SECTION_RENAME_NAME, CATEGORY_NEW_NAME, CATEGORY_RENAME_NAME, CATEGORY_MOVE_TARGET, ARCHIVED_CATEGORY_PICK, SECTION_CONFIRM, PLAN_SECTION_PICK, FILTER_PERIOD, FILTER_CATEGORY, FILTER_AMOUNT, FILTER_COMMENT, EDIT_DELETE_CONFIRM, QUICK_CATEGORY, QUICK_ALL_CATEGORY, REPEAT_AMOUNT, REPORT_EXPENSE_CATEGORY, REPORT_EXPENSE_SECTION, NEW_EXPENSE_PLAN, NEW_EXPENSE_INCREASE, RECEIPT_INPUT }
 
@@ -206,6 +206,13 @@ public final class LocalBotEngine {
                     + due + ". Нажмите «⏳ Ожидают» в главном меню."));
         }
         if (text.equals("/back")) {
+            if (pending == Pending.WITHDRAW_GOAL_CONFIRM) {
+                try { pendingCategory = new com.fasterxml.jackson.databind.ObjectMapper().readTree(pendingCategory).path("name").asText(); }
+                catch (java.io.IOException invalid) { pendingCategory = ""; }
+                pending = Pending.WITHDRAW_GOAL_AMOUNT;
+                return answer("Введите другую сумму снятия или выберите «Снять всё».");
+            }
+            if (pending == Pending.WITHDRAW_GOAL_AMOUNT) return begin(Pending.WITHDRAW_GOAL, Screen.GOALS, "Выберите цель для снятия.");
             if(pending==Pending.SECTION_BUDGET_CONFIRM)return sectionBudgetPick(sectionDraft().section());
             if(pending==Pending.SECTION_BUDGET_AMOUNT)return sectionBudgetMonth(sectionDraft().month());
             if(pending==Pending.SECTION_BUDGET_PICK)return sectionBudgetStart();
@@ -438,6 +445,12 @@ public final class LocalBotEngine {
                     "Введите «Название; сумма цели; ежемесячная сумма». Пример: Резерв; 100000; 5000.");
             case "/fund_goal" -> begin(Pending.FUND_GOAL, Screen.GOALS,
                     "Введите «Название цели; сумма пополнения». Пример: Резерв; 1000.");
+            case "/withdraw_goal" -> begin(Pending.WITHDRAW_GOAL, Screen.GOALS,
+                    "Выберите цель для снятия. Деньги вернутся в доступный баланс, это не доход.");
+            case "/withdraw_goal_all" -> { pending = beforeCommand; yield pending == Pending.WITHDRAW_GOAL_AMOUNT
+                    ? prepareGoalWithdrawal(pendingCategory + "; всё") : answer("Сначала выберите цель для снятия."); }
+            case "/withdraw_goal_confirm" -> { pending = beforeCommand; yield confirmGoalWithdrawal(); }
+            case "/withdraw_goal_cancel" -> { pending = Pending.NONE; pendingCategory = ""; yield open(Screen.GOALS, "Снятие отменено. Данные не изменены."); }
             case "/close_goal" -> begin(Pending.CLOSE_GOAL, Screen.GOALS,
                     "Введите название цели для закрытия.");
             case "/forecast" -> forecast();
@@ -633,6 +646,9 @@ public final class LocalBotEngine {
             }
             case PAY_DEBT_AMOUNT -> payDebt(pendingCategory + ";" + text);
             case FUND_GOAL_AMOUNT -> fundGoal(pendingCategory + ";" + text);
+            case WITHDRAW_GOAL_AMOUNT -> prepareGoalWithdrawal(pendingCategory + ";" + text);
+            case WITHDRAW_GOAL -> prepareGoalWithdrawal(text);
+            case WITHDRAW_GOAL_CONFIRM -> answer("Проверьте сумму и нажмите «Подтвердить снятие».");
             case EDIT_DEBT_VALUES -> editDebt(pendingCategory + ";" + text);
             case PLAN_AMOUNT -> addPlan(text + "," + pendingCategory);
             case INCOME_AMOUNT, EXPENSE_AMOUNT -> addOperation(text);
@@ -1105,6 +1121,55 @@ public final class LocalBotEngine {
         }
     }
 
+    private Optional<BotReply> prepareGoalWithdrawal(String text) {
+        try {
+            String[] fields = parts(text, 2);
+            int index = goalIndex(fields[0]);
+            if (index < 0) return answer("Цель не найдена.");
+            var goal = goalState.get(index);
+            var amount = Set.of("всё", "все").contains(fields[1].toLowerCase(java.util.Locale.ROOT))
+                    ? goal.current() : positiveMoney(fields[1]);
+            goal.withdraw(amount);
+            var json = new com.fasterxml.jackson.databind.ObjectMapper();
+            pendingCategory = json.createObjectNode().put("name", goal.name()).put("amount", amount.toPlainString())
+                    .put("current", goal.current().toPlainString()).toString();
+            pending = Pending.WITHDRAW_GOAL_CONFIRM;
+            return answer("🎯 Снять с цели «" + goal.name() + "» · " + money(amount) + " ₽?\n"
+                    + "Останется в цели · " + money(goal.current().subtract(amount))
+                    + " ₽. Деньги вернутся в доступный баланс. Это не доход. Цель сохранится.");
+        } catch (RuntimeException invalid) {
+            return answer("Введите «Название цели; сумма» или выберите «Снять всё». Сумма должна быть больше нуля и не превышать накопления цели.");
+        }
+    }
+
+    private Optional<BotReply> confirmGoalWithdrawal() {
+        if (pending != Pending.WITHDRAW_GOAL_CONFIRM) return answer("Сначала выберите цель и сумму снятия.");
+        try {
+            var draft = new com.fasterxml.jackson.databind.ObjectMapper().readTree(pendingCategory);
+            int index = goalIndex(draft.path("name").asText());
+            if (index < 0) return answer("Цель не найдена. Снятие не сохранено.");
+            var before = goalState.get(index);
+            if (before.current().compareTo(Money.of(draft.path("current").asText())) != 0) {
+                pending = Pending.NONE;
+                return answer("Накопления цели изменились. Выберите сумму заново. Снятие не сохранено.");
+            }
+            var amount = positiveMoney(draft.path("amount").asText());
+            var after = before.withdraw(amount);
+            undo.remember(snapshot());
+            goalState.set(index, after);
+            var at = now();
+            String id = "local-" + nextEntryId++;
+            localEntries.add(new LegacyUserData.TimedEntry(at, new LedgerEntry(id, at.toLocalDate(),
+                    EntryKind.GOAL_WITHDRAWAL, amount, before.name(), "Снятие с цели", false)));
+            operationLinks.put(id, new financeos.core.OperationLink(financeos.core.OperationLink.Type.GOAL_WITHDRAWAL, before.name()));
+            pending = Pending.NONE;
+            return answer("✅ Снято с цели «" + before.name() + "» · " + money(amount)
+                    + " ₽. Осталось · " + money(after.current()) + " ₽. Доступный баланс увеличился, доходы не изменились. Нажмите «Отменить», чтобы отменить.");
+        } catch (java.io.IOException | RuntimeException invalid) {
+            return answer("Снятие не сохранено. Выберите цель и сумму заново.");
+        }
+    }
+
     private Optional<BotReply> closeGoal(String text) {
         int index = goalIndex(text);
         if (index < 0) return answer("Цель не найдена.");
@@ -1451,7 +1516,7 @@ public final class LocalBotEngine {
         original.extras().categories().forEach(c->catalog.ensure(effectiveCategory(c,YearMonth.from(now()))));
         manualData().plans().stream().filter(p->!financeos.core.SectionBudgets.internal(p.category())).forEach(p->catalog.ensure(p.category()));
         combined().plans().stream().filter(p->!financeos.core.SectionBudgets.internal(p.category())).forEach(p->catalog.ensure(p.category()));
-        combined().transactions().stream().filter(t->t.entry().kind()!=EntryKind.TRANSFER&&!t.entry().category().isBlank()).forEach(t->catalog.ensure(t.entry().category()));
+        combined().transactions().stream().filter(t->t.entry().kind()!=EntryKind.TRANSFER&&t.entry().kind()!=EntryKind.GOAL_WITHDRAWAL&&!t.entry().category().isBlank()).forEach(t->catalog.ensure(t.entry().category()));
         categorySections.assignments().keySet().forEach(c->catalog.ensure(categorySections.canonical(c)));
         return catalog;
     }
@@ -1817,12 +1882,14 @@ public final class LocalBotEngine {
 
     private String operationType(String id) {
         var link = operationLinks.get(id);
+        if (link != null && link.type() == financeos.core.OperationLink.Type.GOAL_WITHDRAWAL) return "Снятие с цели «" + link.target() + "»";
         if (link != null) return link.type() == financeos.core.OperationLink.Type.DEBT_PAYMENT
                 ? "Платёж по долгу «" + link.target() + "»" : "Пополнение цели «" + link.target() + "»";
         return switch (findOperation(id).entry().kind()) {
             case INCOME -> "Доход";
             case EXPENSE -> "Расход";
             case TRANSFER -> "Внутренний перевод";
+            case GOAL_WITHDRAWAL -> "Снятие с цели";
         };
     }
 
@@ -2028,7 +2095,7 @@ public final class LocalBotEngine {
         if(commands.isArray()&&commands.size()==2&&commands.get(0).asText().equals("/native_receipt")){
             try{var n=new com.fasterxml.jackson.databind.ObjectMapper().readTree(commands.get(1).asText());String fingerprint=n.path("fingerprint").asText();if(!fingerprint.matches("[a-f0-9]{32}")||!n.path("parts").isArray()||n.path("parts").isEmpty()||n.path("parts").size()>30||n.path("store").asText().length()>80||Money.of(n.path("total").asText()).compareTo(Money.of("10000000"))>0)throw new IllegalArgumentException("Invalid receipt");var parts=new ArrayList<ReceiptFlow.Part>();for(var p:n.path("parts"))parts.add(new ReceiptFlow.Part(p.path("category").asText(),p.path("amount").asText()));var before=snapshot();receiptResult(new ReceiptFlow.Result(new ReceiptFlow.Draft("native",n.path("total").asText(),n.path("date").asText(),n.path("store").asText(),fingerprint,parts,"REVIEW","",false,false,0),"",List.of(),true,false));if(snapshot().equals(before)||pending!=Pending.NONE)throw new IllegalArgumentException("Receipt rejected");appSnapshot();return;}catch(java.io.IOException malformed){throw new IllegalArgumentException("Invalid receipt",malformed);}
         }
-        var allowed=Set.of("/add_plan","/delete_plan","/delete_plan_confirm","/delete_plan_section_all","/section_budget","/section_budget_confirm","/plan_fact_month","/plan_edit","/plan_edit_current","/plan_edit_name","/plan_edit_amount","/plan_edit_confirm","/plan_copy_month","/plan_copy_confirm","/add_debt","/edit_debt","/pay_debt","/close_debt","/add_goal","/fund_goal","/close_goal","/salary_rule","/payment_rule","/regular_delete","/regular_confirm","/regular_accept","/regular_amount","/regular_skip","/set_limit","/transfer","/section_new","/section_pick","/section_categories","/section_rename","/section_delete","/category_new","/category_rename","/category_move","/category_archive","/category_merge","/category_archive_list","/section_confirm","/edit_operations","/edit_date","/edit_amount","/edit_comment","/edit_category","/edit_confirm","/edit_delete","/edit_delete_confirm","/undo","/defaults_setup","/defaults_confirm");
+        var allowed=Set.of("/add_plan","/delete_plan","/delete_plan_confirm","/delete_plan_section_all","/section_budget","/section_budget_confirm","/plan_fact_month","/plan_edit","/plan_edit_current","/plan_edit_name","/plan_edit_amount","/plan_edit_confirm","/plan_copy_month","/plan_copy_confirm","/add_debt","/edit_debt","/pay_debt","/close_debt","/add_goal","/fund_goal","/withdraw_goal","/withdraw_goal_confirm","/close_goal","/salary_rule","/payment_rule","/regular_delete","/regular_confirm","/regular_accept","/regular_amount","/regular_skip","/set_limit","/transfer","/section_new","/section_pick","/section_categories","/section_rename","/section_delete","/category_new","/category_rename","/category_move","/category_archive","/category_merge","/category_archive_list","/section_confirm","/edit_operations","/edit_date","/edit_amount","/edit_comment","/edit_category","/edit_confirm","/edit_delete","/edit_delete_confirm","/undo","/defaults_setup","/defaults_confirm");
         if(!commands.isArray()||commands.isEmpty()||commands.size()>16||!allowed.contains(commands.get(0).asText()))throw new IllegalArgumentException("Unsupported transaction");
         pending=Pending.NONE;navigation.main();var before=snapshot();int i=0;String lastNotice="";
         for(var c:commands){String text=c.asText();if(text.startsWith("/")&&!allowed.contains(text))throw new IllegalArgumentException("Unsupported command");
@@ -2122,6 +2189,10 @@ public final class LocalBotEngine {
     private Optional<BotReply> answer(String text) {
         text=boundedReplyText(text);
         cachedChoiceValues = null;
+        if (pending == Pending.WITHDRAW_GOAL_CONFIRM) return Optional.of(new BotReply(text, navigation.current(), null,
+                List.of(new MenuButton("✅ Подтвердить снятие", "/withdraw_goal_confirm"), new MenuButton("⬅️ Назад", "/back"), new MenuButton("❌ Отмена", "/withdraw_goal_cancel"), new MenuButton("🏠 Меню", "/start"))));
+        if (pending == Pending.WITHDRAW_GOAL_AMOUNT) return Optional.of(new BotReply(text, navigation.current(), null,
+                List.of(new MenuButton("💰 Снять всё", "/withdraw_goal_all"), new MenuButton("⬅️ Назад", "/back"), new MenuButton("❌ Отмена", "/withdraw_goal_cancel"), new MenuButton("🏠 Меню", "/start"))));
         if(pending==Pending.DELETE_PLAN_CONFIRM)return Optional.of(new BotReply(text,navigation.current(),null,List.of(new MenuButton("🗑 Подтвердить удаление","/delete_plan_confirm"),new MenuButton("⬅️ Назад","/back"),new MenuButton("🏠 Меню","/start"))));
         if (pending==Pending.NONE && (text.contains("«Отменить»") || text.contains("Изменение можно отменить"))) {
             var actions=new ArrayList<MenuButton>();
@@ -2193,6 +2264,7 @@ public final class LocalBotEngine {
             case CATEGORY_MERGE_TARGET -> categories().stream().filter(c->!categoryKey(c).equals(categoryKey(sectionDraft().category()))).filter(c->incomeSource(c)==incomeSource(sectionDraft().category())).filter(c->!debtCategory(c)&&!debtCategory(sectionDraft().category())).toList();
             case PAY_DEBT, EDIT_DEBT, CLOSE_DEBT -> debtState.stream().filter(Debt::active).map(Debt::name).toList();
             case FUND_GOAL, CLOSE_GOAL -> goalState.stream().filter(Goal::active).map(Goal::name).toList();
+            case WITHDRAW_GOAL -> goalState.stream().filter(g -> g.current().signum() > 0).map(Goal::name).toList();
             case DELETE_OPERATION -> localEntries.stream().filter(e -> e.entry().id().startsWith("local-")
                     && !deletedIds.contains(e.entry().id()) && !operationLinks.containsKey(e.entry().id())).map(e -> e.entry().id()).toList();
             case CONFIRM_RULE, SKIP_RULE -> recurring.pendingThrough(today).stream().map(o -> o.code()).toList();
@@ -2280,6 +2352,7 @@ public final class LocalBotEngine {
         switch (pending) {
             case PAY_DEBT -> { pendingCategory=value; pending = Pending.PAY_DEBT_AMOUNT; return answer("Долг: " + value + ". Введите сумму платежа, дробную часть через точку."); }
             case FUND_GOAL -> { pendingCategory=value; pending = Pending.FUND_GOAL_AMOUNT; return answer("Цель: " + value + ". Введите сумму пополнения."); }
+            case WITHDRAW_GOAL -> { pendingCategory=value; pending = Pending.WITHDRAW_GOAL_AMOUNT; return answer("Цель · " + value + ". Накоплено · " + money(goalState.get(goalIndex(value)).current()) + " ₽. Введите сумму снятия или выберите «Снять всё»."); }
             case EDIT_DEBT -> { pendingCategory=value; pending = Pending.EDIT_DEBT_VALUES; return answer("Долг: " + value + ". Введите «остаток; ежемесячный платёж; день платежа»."); }
             case PLAN -> { pendingCategory=value; pending = Pending.PLAN_AMOUNT; return answer("Категория: " + value + ". Введите сумму плана."); }
             default -> { return handlePending(value); }
