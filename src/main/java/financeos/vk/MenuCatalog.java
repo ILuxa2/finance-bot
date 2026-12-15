@@ -122,7 +122,7 @@ public final class MenuCatalog {
                     new MenuButton("💳 Список долгов", "/debt_list"),
                     new MenuButton("➕ Добавить долг", "/add_debt"),
                     new MenuButton("✏️ Уточнить долг", "/edit_debt"),
-                    new MenuButton("💸 Платёж", "/pay_debt"),
+                    new MenuButton("💸 Внести платёж", "/pay_debt"),
                     new MenuButton("✅ Закрыть", "/close_debt"))),
             Map.entry(Screen.GOALS, List.of(
                     new MenuButton("🎯 Список целей", "/goal_list"),
